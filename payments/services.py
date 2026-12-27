@@ -25,6 +25,24 @@ from scheduling.models import Appointment
 logger = logging.getLogger(__name__)
 
 PAYMENT_CHARGE_LEASE_SECONDS = 25
+CHARGE_METADATA_FIELDS = (
+    "checkout_url",
+    "payment_code",
+    "qr_code_base64",
+    "expires_at",
+)
+TERMINAL_PROVIDER_STATUS_MAP = {
+    "cancelled": (Payment.Status.CANCELLED, "cancelled"),
+    "rejected": (Payment.Status.FAILED, "failed"),
+    "charged_back": (Payment.Status.FAILED, "failed"),
+    "refunded": (Payment.Status.FAILED, "failed"),
+}
+EXPIRE_OUTCOME_KEYS = {
+    "expired": "expired_payments",
+    "confirmed": "confirmed_payments",
+    "deferred": "deferred_payments",
+    "skipped": "skipped_payments",
+}
 
 
 def build_payment_idempotency_key():
@@ -228,6 +246,7 @@ def _reserve_or_acquire_payment(user, appointment_id, idempotency_key=None):
                     user=user,
                     appointment=appointment,
                     amount=appointment.service.price,
+                    provider=settings.PAYMENT_GATEWAY,
                     status=Payment.Status.INITIATED,
                     charge_attempt_started_at=timezone.now(),
                     idempotency_key=idempotency_key or build_payment_idempotency_key(),
@@ -333,6 +352,17 @@ def ensure_payment_charge(payment):
     return payment
 
 
+def _fill_missing_charge_fields(payment, source, fields):
+    updated = []
+    for field in fields:
+        value = getattr(source, field)
+        current = getattr(payment, field)
+        if (current is None or current == "") and value not in (None, ""):
+            setattr(payment, field, value)
+            updated.append(field)
+    return updated
+
+
 def apply_charge_result(payment, charge_result):
     with transaction.atomic():
         locked_payment = Payment.objects.select_for_update().get(id=payment.id)
@@ -344,21 +374,13 @@ def apply_charge_result(payment, charge_result):
             locked_payment.provider_payment_id = charge_result.provider_payment_id
             update_fields.extend(["provider", "provider_payment_id"])
 
-        if not locked_payment.payment_method:
-            locked_payment.payment_method = charge_result.payment_method
-            update_fields.append("payment_method")
-        if not locked_payment.checkout_url and charge_result.checkout_url:
-            locked_payment.checkout_url = charge_result.checkout_url
-            update_fields.append("checkout_url")
-        if not locked_payment.payment_code and charge_result.payment_code:
-            locked_payment.payment_code = charge_result.payment_code
-            update_fields.append("payment_code")
-        if not locked_payment.qr_code_base64 and charge_result.qr_code_base64:
-            locked_payment.qr_code_base64 = charge_result.qr_code_base64
-            update_fields.append("qr_code_base64")
-        if locked_payment.expires_at is None and charge_result.expires_at is not None:
-            locked_payment.expires_at = charge_result.expires_at
-            update_fields.append("expires_at")
+        update_fields.extend(
+            _fill_missing_charge_fields(
+                locked_payment,
+                charge_result,
+                ("payment_method", *CHARGE_METADATA_FIELDS),
+            )
+        )
 
         if locked_payment.status == Payment.Status.INITIATED:
             locked_payment.status = Payment.Status.PENDING
@@ -457,24 +479,12 @@ def process_payment_webhook(payload, headers=None, query_params=None, provider=N
             raise Http404("No Payment matches the given query.")
 
         if webhook_result.paid and payment.status in Payment.ACTIVE_STATUSES:
-            payment.provider = webhook_result.provider
-            payment.provider_payment_id = (
-                payment.provider_payment_id or webhook_result.provider_payment_id
-            )
-            payment.status = Payment.Status.PAID
-            payment.paid_at = webhook_result.paid_at or timezone.now()
-            payment.provider_payload = webhook_result.raw_payload
-            payment.charge_attempt_started_at = None
-            payment.save(
-                update_fields=[
-                    "provider",
-                    "provider_payment_id",
-                    "status",
-                    "paid_at",
-                    "provider_payload",
-                    "charge_attempt_started_at",
-                    "updated_at",
-                ]
+            _apply_paid_status_locked(
+                payment,
+                provider=webhook_result.provider,
+                provider_payment_id=webhook_result.provider_payment_id,
+                paid_at=webhook_result.paid_at,
+                raw_payload=webhook_result.raw_payload,
             )
             logger.info(
                 "Payment confirmed via webhook: payment_id=%s appointment_id=%s provider=%s event_id=%s",
@@ -543,3 +553,377 @@ def cancel_pending_payments_for_appointment(appointment):
         charge_attempt_started_at=None,
         updated_at=timezone.now(),
     )
+
+
+def _apply_paid_status_locked(
+    payment, *, provider, provider_payment_id, paid_at, raw_payload
+):
+    payment.provider = provider
+    payment.provider_payment_id = payment.provider_payment_id or provider_payment_id
+    payment.status = Payment.Status.PAID
+    payment.paid_at = paid_at or timezone.now()
+    payment.provider_payload = raw_payload
+    payment.charge_attempt_started_at = None
+    payment.save(
+        update_fields=[
+            "provider",
+            "provider_payment_id",
+            "status",
+            "paid_at",
+            "provider_payload",
+            "charge_attempt_started_at",
+            "updated_at",
+        ]
+    )
+
+
+def _apply_gateway_metadata_to_pending_locked(payment, status_result):
+    update_fields = ["status", "charge_attempt_started_at", "provider_payload", "updated_at"]
+    payment.status = Payment.Status.PENDING
+    payment.charge_attempt_started_at = None
+    payment.provider_payload = status_result.raw_payload
+    update_fields.extend(
+        _fill_missing_charge_fields(
+            payment,
+            status_result,
+            ("provider_payment_id", *CHARGE_METADATA_FIELDS),
+        )
+    )
+    payment.save(update_fields=update_fields)
+
+
+def _fetch_gateway_status_for_payment(payment):
+    gateway = get_payment_gateway(payment.provider)
+    if payment.provider_payment_id:
+        return gateway.get_payment_status(payment.provider_payment_id)
+    return gateway.find_payment_by_external_reference(str(payment.id))
+
+
+def _mark_terminal_status_locked(locked_payment, target_status, raw_payload=None):
+    update_fields = ["status", "charge_attempt_started_at", "updated_at"]
+    locked_payment.status = target_status
+    locked_payment.charge_attempt_started_at = None
+    if raw_payload is not None:
+        locked_payment.provider_payload = raw_payload
+        update_fields.append("provider_payload")
+    locked_payment.save(update_fields=update_fields)
+
+
+def _reconcile_missing_at_gateway_locked(locked_payment):
+    grace_cutoff = timezone.now() - timedelta(
+        minutes=settings.PAYMENT_INITIATED_GRACE_MINUTES
+    )
+    if (
+        locked_payment.status == Payment.Status.INITIATED
+        and locked_payment.created_at <= grace_cutoff
+    ):
+        _mark_terminal_status_locked(locked_payment, Payment.Status.FAILED)
+        logger.info(
+            "Initiated payment marked as failed after grace window: payment_id=%s",
+            locked_payment.id,
+        )
+        return "failed"
+    return "pending"
+
+
+def _apply_reconciliation_status_locked(locked_payment, status_result):
+    if status_result is None:
+        return _reconcile_missing_at_gateway_locked(locked_payment)
+
+    if status_result.paid:
+        _apply_paid_status_locked(
+            locked_payment,
+            provider=status_result.provider,
+            provider_payment_id=status_result.provider_payment_id,
+            paid_at=status_result.paid_at,
+            raw_payload=status_result.raw_payload,
+        )
+        logger.info(
+            "Payment reconciled as paid: payment_id=%s appointment_id=%s",
+            locked_payment.id,
+            locked_payment.appointment_id,
+        )
+        confirm_paid_appointment(locked_payment.appointment)
+        return "paid"
+
+    if status_result.provider_status in {"pending", "in_process"}:
+        if locked_payment.status == Payment.Status.INITIATED:
+            _apply_gateway_metadata_to_pending_locked(locked_payment, status_result)
+            logger.info(
+                "Initiated payment reconciled to pending: payment_id=%s",
+                locked_payment.id,
+            )
+        return "pending"
+
+    terminal = TERMINAL_PROVIDER_STATUS_MAP.get(status_result.provider_status)
+    if terminal:
+        target_status, outcome = terminal
+        _mark_terminal_status_locked(
+            locked_payment,
+            target_status,
+            raw_payload=status_result.raw_payload,
+        )
+        logger.info(
+            "Payment reconciled as %s: payment_id=%s provider_status=%s",
+            outcome,
+            locked_payment.id,
+            status_result.provider_status,
+        )
+        return outcome
+
+    return "skipped"
+
+
+def reconcile_payment(payment_id):
+    payment = (
+        Payment.objects.filter(id=payment_id)
+        .select_related("appointment")
+        .first()
+    )
+    if (
+        not payment
+        or payment.provider != Payment.Provider.MERCADO_PAGO
+        or payment.status not in Payment.ACTIVE_STATUSES
+    ):
+        return "skipped"
+
+    status_result = _fetch_gateway_status_for_payment(payment)
+
+    with transaction.atomic():
+        locked_payment = (
+            Payment.objects.select_for_update()
+            .select_related("appointment")
+            .filter(id=payment.id)
+            .first()
+        )
+        if not locked_payment or locked_payment.status not in Payment.ACTIVE_STATUSES:
+            logger.info(
+                "Payment reconciliation skipped; status already finalized: payment_id=%s",
+                payment.id,
+            )
+            return "skipped"
+        return _apply_reconciliation_status_locked(locked_payment, status_result)
+
+
+def reconcile_stuck_payments(batch_size=None):
+    limit = batch_size or settings.PAYMENT_TASK_BATCH_SIZE
+    cutoff = timezone.now() - timedelta(
+        seconds=settings.PAYMENT_RECONCILE_MIN_AGE_SECONDS
+    )
+    candidate_ids = list(
+        Payment.objects.filter(provider=Payment.Provider.MERCADO_PAGO)
+        .filter(
+            Q(
+                status=Payment.Status.INITIATED,
+                charge_attempt_started_at__isnull=True,
+                created_at__lte=cutoff,
+            )
+            | Q(
+                status=Payment.Status.INITIATED,
+                charge_attempt_started_at__lte=cutoff,
+            )
+            | Q(
+                status=Payment.Status.PENDING,
+                updated_at__lte=cutoff,
+            )
+        )
+        .order_by("created_at")
+        .values_list("id", flat=True)[:limit]
+    )
+
+    summary = {
+        "processed": 0,
+        "paid": 0,
+        "pending": 0,
+        "cancelled": 0,
+        "failed": 0,
+        "skipped": 0,
+        "errors": 0,
+    }
+    for payment_id in candidate_ids:
+        try:
+            outcome = reconcile_payment(payment_id)
+            summary["processed"] += 1
+            summary[outcome] = summary.get(outcome, 0) + 1
+        except PaymentGatewayTransientError:
+            summary["errors"] += 1
+            logger.warning(
+                "Payment reconciliation deferred due to transient gateway error: payment_id=%s",
+                payment_id,
+            )
+        except Exception:
+            summary["errors"] += 1
+            logger.exception(
+                "Unexpected error reconciling payment: payment_id=%s",
+                payment_id,
+            )
+    return summary
+
+
+def _confirm_payment_if_paid_at_gateway(payment):
+    if payment.provider != Payment.Provider.MERCADO_PAGO:
+        return None
+
+    try:
+        status_result = _fetch_gateway_status_for_payment(payment)
+    except PaymentGatewayTransientError:
+        logger.warning(
+            "Payment expiration deferred due to transient gateway error: payment_id=%s",
+            payment.id,
+        )
+        return "deferred"
+
+    if not status_result or not status_result.paid:
+        return None
+
+    with transaction.atomic():
+        Appointment.objects.select_for_update().filter(
+            id=payment.appointment_id
+        ).first()
+        locked_payment = (
+            Payment.objects.select_for_update()
+            .select_related("appointment")
+            .filter(id=payment.id)
+            .first()
+        )
+        if not locked_payment or locked_payment.status not in Payment.ACTIVE_STATUSES:
+            return "skipped"
+        _apply_paid_status_locked(
+            locked_payment,
+            provider=status_result.provider,
+            provider_payment_id=status_result.provider_payment_id,
+            paid_at=status_result.paid_at,
+            raw_payload=status_result.raw_payload,
+        )
+        logger.info(
+            "Payment confirmed instead of expired: payment_id=%s appointment_id=%s",
+            locked_payment.id,
+            locked_payment.appointment_id,
+        )
+        confirm_paid_appointment(locked_payment.appointment)
+        return "confirmed"
+
+
+def _expire_payment_and_appointment_locked(payment):
+    with transaction.atomic():
+        appointment = (
+            Appointment.objects.select_for_update()
+            .filter(id=payment.appointment_id)
+            .first()
+        )
+        locked_payment = (
+            Payment.objects.select_for_update()
+            .filter(id=payment.id)
+            .first()
+        )
+        if not locked_payment or locked_payment.status not in Payment.ACTIVE_STATUSES:
+            return "skipped"
+
+        _mark_terminal_status_locked(locked_payment, Payment.Status.EXPIRED)
+
+        if appointment and appointment.status == Appointment.Status.PENDING:
+            has_other_paid_or_active = (
+                Payment.objects.filter(appointment=appointment)
+                .filter(
+                    Q(status=Payment.Status.PAID)
+                    | Q(status__in=Payment.ACTIVE_STATUSES)
+                )
+                .exists()
+            )
+            if not has_other_paid_or_active:
+                appointment.status = Appointment.Status.EXPIRED
+                appointment.save(update_fields=["status", "updated_at"])
+
+        logger.info(
+            "Payment expired: payment_id=%s appointment_id=%s",
+            locked_payment.id,
+            locked_payment.appointment_id,
+        )
+        return "expired"
+
+
+def expire_payment(payment_id):
+    payment = (
+        Payment.objects.filter(id=payment_id)
+        .select_related("appointment")
+        .first()
+    )
+    if not payment or payment.status not in Payment.ACTIVE_STATUSES:
+        return "skipped"
+
+    gateway_outcome = _confirm_payment_if_paid_at_gateway(payment)
+    if gateway_outcome is not None:
+        return gateway_outcome
+
+    return _expire_payment_and_appointment_locked(payment)
+
+
+def _expire_abandoned_appointments(appointment_cutoff, limit, now):
+    abandoned_ids = list(
+        Appointment.objects.filter(
+            status=Appointment.Status.PENDING,
+            created_at__lte=appointment_cutoff,
+            payments__isnull=True,
+        )
+        .order_by("created_at")
+        .values_list("id", flat=True)[:limit]
+    )
+    if not abandoned_ids:
+        return 0
+
+    with transaction.atomic():
+        updated = Appointment.objects.filter(
+            id__in=abandoned_ids,
+            status=Appointment.Status.PENDING,
+            payments__isnull=True,
+        ).update(status=Appointment.Status.EXPIRED, updated_at=now)
+        if updated:
+            logger.info(
+                "Expired abandoned pending appointments without payment: count=%s",
+                updated,
+            )
+        return updated
+
+
+def expire_unpaid_payments_and_appointments(batch_size=None):
+    limit = batch_size or settings.PAYMENT_TASK_BATCH_SIZE
+    now = timezone.now()
+    payment_cutoff = now - timedelta(minutes=settings.PAYMENT_RESERVATION_TTL_MINUTES)
+    appointment_cutoff = now - timedelta(
+        minutes=settings.APPOINTMENT_PENDING_TTL_MINUTES
+    )
+
+    expired_payment_ids = list(
+        Payment.objects.filter(status__in=Payment.ACTIVE_STATUSES)
+        .filter(
+            Q(expires_at__isnull=False, expires_at__lte=now)
+            | Q(expires_at__isnull=True, created_at__lte=payment_cutoff)
+        )
+        .order_by("created_at")
+        .values_list("id", flat=True)[:limit]
+    )
+
+    summary = {
+        "expired_payments": 0,
+        "confirmed_payments": 0,
+        "deferred_payments": 0,
+        "skipped_payments": 0,
+        "expired_appointments": 0,
+        "errors": 0,
+    }
+    for payment_id in expired_payment_ids:
+        try:
+            outcome = expire_payment(payment_id)
+            summary_key = EXPIRE_OUTCOME_KEYS.get(outcome, "skipped_payments")
+            summary[summary_key] += 1
+        except Exception:
+            summary["errors"] += 1
+            logger.exception(
+                "Unexpected error expiring payment: payment_id=%s",
+                payment_id,
+            )
+
+    summary["expired_appointments"] = _expire_abandoned_appointments(
+        appointment_cutoff, limit, now
+    )
+    return summary

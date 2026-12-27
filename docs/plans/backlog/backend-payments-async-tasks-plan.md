@@ -186,10 +186,10 @@ Executar sempre em branches curtas criadas a partir da `main` atualizada:
 
 ### Criterios Objetivos de Conclusao
 - [x] `Payment.Status.EXPIRED` adicionado com migracao gerada via `python manage.py makemigrations` (nunca manual).
-- [ ] `CELERY_BEAT_SCHEDULE` configurado e servico `celery-beat` presente em `docker-compose.yml` e `docker-compose.prod.yml` (1 replica).
-- [ ] Lock distribuido no Redis impedindo execucoes sobrepostas de cada task periodica.
-- [ ] Nenhuma chamada HTTP ao Mercado Pago executa dentro de `transaction.atomic()`.
-- [ ] Reconciliacao recupera pagamentos `INITIATED`/`PENDING` aprovados mesmo sem webhook e isola falhas por item no lote.
-- [ ] Expiracao nunca expira um pagamento `MERCADO_PAGO` que ja esteja `approved` ou durante indisponibilidade transitoria do gateway.
-- [ ] Agendamentos `PENDING` abandonados ou com Pix expirado passam para `EXPIRED` e liberam o horario na agenda.
-- [ ] Suite validada no Docker com `flake8`, `makemigrations --check`, `manage.py check`, OpenAPI e cobertura >= 90%.
+- [x] `CELERY_BEAT_SCHEDULE` configurado e servico `celery-beat` presente em `docker-compose.yml` e `docker-compose.prod.yml` (1 replica).
+- [x] Lock distribuido no Redis impedindo execucoes sobrepostas de cada task periodica.
+- [x] Nenhuma chamada HTTP ao Mercado Pago executa dentro de `transaction.atomic()`.
+- [x] Reconciliacao recupera pagamentos `INITIATED`/`PENDING` aprovados mesmo sem webhook e isola falhas por item no lote.
+- [x] Expiracao nunca expira um pagamento `MERCADO_PAGO` que ja esteja `approved` ou durante indisponibilidade transitoria do gateway.
+- [x] Agendamentos `PENDING` abandonados ou com Pix expirado passam para `EXPIRED` e liberam o horario na agenda.
+- [x] Suite validada no Docker com `flake8`, `makemigrations --check`, `manage.py check`, OpenAPI e cobertura >= 90%.

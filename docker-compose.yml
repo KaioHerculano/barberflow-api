@@ -51,6 +51,23 @@ services:
       - db
       - redis
 
+  celery-beat:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "true"
+    command: celery -A app beat -l info --schedule=/tmp/celerybeat-schedule
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    environment:
+      - POSTGRES_HOST=db
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - db
+      - redis
+
   docs:
     build:
       context: .

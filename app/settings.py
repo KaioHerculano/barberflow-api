@@ -277,6 +277,17 @@ APPOINTMENT_PENDING_TTL_MINUTES = env_int(
 )
 PAYMENT_TASK_BATCH_SIZE = env_int("PAYMENT_TASK_BATCH_SIZE", default=50, min_value=1)
 
+CELERY_BEAT_SCHEDULE = {
+    "reconcile-stuck-payments": {
+        "task": "payments.tasks.reconcile_stuck_payments_task",
+        "schedule": PAYMENT_RECONCILE_INTERVAL_SECONDS,
+    },
+    "expire-unpaid-payments-and-appointments": {
+        "task": "payments.tasks.expire_unpaid_payments_and_appointments_task",
+        "schedule": PAYMENT_EXPIRE_INTERVAL_SECONDS,
+    },
+}
+
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
