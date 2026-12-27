@@ -12,6 +12,7 @@ class Payment(models.Model):
         PAID = "paid", "Paid"
         FAILED = "failed", "Failed"
         CANCELLED = "cancelled", "Cancelled"
+        EXPIRED = "expired", "Expired"
 
     class Provider(models.TextChoices):
         INTERNAL = "internal", "Internal"

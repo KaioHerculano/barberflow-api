@@ -56,3 +56,25 @@ class PaymentModelTests(TestCase):
 
         with self.assertRaises(DjangoValidationError):
             payment.full_clean()
+
+    def test_expired_payment_does_not_block_new_active_payment(self):
+        expired = Payment.objects.create(
+            user=self.customer,
+            appointment=self.appointment,
+            amount=self.service.price,
+            status=Payment.Status.EXPIRED,
+            idempotency_key="payment-expired-key",
+        )
+        new_active = Payment.objects.create(
+            user=self.customer,
+            appointment=self.appointment,
+            amount=self.service.price,
+            status=Payment.Status.INITIATED,
+            idempotency_key="payment-new-active-key",
+        )
+
+        self.assertEqual(expired.status, Payment.Status.EXPIRED)
+        self.assertEqual(new_active.status, Payment.Status.INITIATED)
+        self.assertEqual(
+            Payment.objects.filter(appointment=self.appointment).count(), 2
+        )

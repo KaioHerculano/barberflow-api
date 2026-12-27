@@ -13,6 +13,7 @@ from payments.gateways.base import (
     PaymentGatewayTransientError,
     PixChargeRequest,
 )
+from payments.gateways.internal import InternalPaymentGateway
 from payments.gateways.mercado_pago import MercadoPagoPaymentGateway
 from payments.models import Payment
 from payments.tests.factories import FakeHTTPResponse
@@ -202,3 +203,126 @@ class MercadoPagoGatewayTests(TestCase):
             ):
                 with self.assertRaises(PaymentGatewayTransientError):
                     gateway.create_pix_charge(charge_request)
+
+    @override_settings(MERCADO_PAGO_ACCESS_TOKEN="APP_USR-test")
+    def test_get_payment_status_maps_statuses_and_returns_none_on_404(self):
+        gateway = MercadoPagoPaymentGateway()
+
+        for provider_status, expected_paid in (
+            ("approved", True),
+            ("pending", False),
+            ("cancelled", False),
+            ("rejected", False),
+        ):
+            payload = {
+                "id": 998877,
+                "status": provider_status,
+                "external_reference": "payment-uuid-1",
+                "date_approved": "2026-07-26T12:00:00-04:00",
+                "date_of_expiration": "2026-07-26T12:30:00-04:00",
+                "point_of_interaction": {
+                    "transaction_data": {
+                        "ticket_url": "https://mp.test/ticket",
+                        "qr_code": "pix-qr-code",
+                        "qr_code_base64": "qr-base64",
+                    }
+                },
+            }
+            with self.patch_urlopen(payload):
+                result = gateway.get_payment_status("998877")
+
+            self.assertIsNotNone(result)
+            self.assertEqual(result.provider_payment_id, "998877")
+            self.assertEqual(result.provider_status, provider_status)
+            self.assertEqual(result.paid, expected_paid)
+            self.assertEqual(result.external_reference, "payment-uuid-1")
+            self.assertEqual(result.payment_code, "pix-qr-code")
+
+        not_found_error = HTTPError(
+            url="https://api.mercadopago.com/v1/payments/998877",
+            code=404,
+            msg="Not Found",
+            hdrs=None,
+            fp=io.BytesIO(b'{"message": "Payment not found"}'),
+        )
+        with patch(
+            "payments.gateways.mercado_pago.urlopen",
+            side_effect=not_found_error,
+        ):
+            self.assertIsNone(gateway.get_payment_status("998877"))
+
+    @override_settings(MERCADO_PAGO_ACCESS_TOKEN="APP_USR-test")
+    def test_get_payment_status_raises_transient_error_on_500_or_timeout(self):
+        gateway = MercadoPagoPaymentGateway()
+        server_error = HTTPError(
+            url="https://api.mercadopago.com/v1/payments/998877",
+            code=500,
+            msg="Server Error",
+            hdrs=None,
+            fp=io.BytesIO(b"{}"),
+        )
+
+        for error in (server_error, TimeoutError("timed out")):
+            with patch(
+                "payments.gateways.mercado_pago.urlopen",
+                side_effect=error,
+            ):
+                with self.assertRaises(PaymentGatewayTransientError):
+                    gateway.get_payment_status("998877")
+
+    @override_settings(MERCADO_PAGO_ACCESS_TOKEN="APP_USR-test")
+    def test_find_payment_by_external_reference_prefers_approved_and_handles_empty(
+        self,
+    ):
+        gateway = MercadoPagoPaymentGateway()
+        search_payload = {
+            "results": [
+                {
+                    "id": 111,
+                    "status": "cancelled",
+                    "external_reference": "pay-1",
+                },
+                {
+                    "id": 222,
+                    "status": "approved",
+                    "external_reference": "pay-1",
+                    "date_approved": "2026-07-26T12:00:00-04:00",
+                },
+            ]
+        }
+
+        with self.patch_urlopen(search_payload) as urlopen_mock:
+            result = gateway.find_payment_by_external_reference("pay-1")
+
+        request = urlopen_mock.call_args.args[0]
+        self.assertIn("external_reference=pay-1", request.full_url)
+        self.assertIsNotNone(result)
+        self.assertEqual(result.provider_payment_id, "222")
+        self.assertTrue(result.paid)
+
+        with self.patch_urlopen({"results": []}):
+            self.assertIsNone(gateway.find_payment_by_external_reference("pay-empty"))
+
+    @override_settings(MERCADO_PAGO_ACCESS_TOKEN="APP_USR-test")
+    def test_find_payment_by_external_reference_raises_transient_error_on_500(self):
+        gateway = MercadoPagoPaymentGateway()
+        server_error = HTTPError(
+            url="https://api.mercadopago.com/v1/payments/search",
+            code=503,
+            msg="Service Unavailable",
+            hdrs=None,
+            fp=io.BytesIO(b"{}"),
+        )
+
+        with patch(
+            "payments.gateways.mercado_pago.urlopen",
+            side_effect=server_error,
+        ):
+            with self.assertRaises(PaymentGatewayTransientError):
+                gateway.find_payment_by_external_reference("pay-1")
+
+    def test_internal_gateway_status_lookups_return_none(self):
+        gateway = InternalPaymentGateway()
+
+        self.assertIsNone(gateway.get_payment_status("internal-123"))
+        self.assertIsNone(gateway.find_payment_by_external_reference("pay-123"))

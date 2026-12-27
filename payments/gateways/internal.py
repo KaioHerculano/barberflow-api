@@ -1,5 +1,6 @@
 from payments.gateways.base import (
     PaymentGateway,
+    PaymentStatusResult,
     PaymentWebhookResult,
     PixChargeRequest,
     PixChargeResult,
@@ -43,3 +44,13 @@ class InternalPaymentGateway(PaymentGateway):
             raw_payload=dict(payload),
             external_reference=str(payload.get("external_reference", "")),
         )
+
+    def get_payment_status(
+        self, provider_payment_id: str
+    ) -> PaymentStatusResult | None:
+        return None
+
+    def find_payment_by_external_reference(
+        self, payment_id: str
+    ) -> PaymentStatusResult | None:
+        return None

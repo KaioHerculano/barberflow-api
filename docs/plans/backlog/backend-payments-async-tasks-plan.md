@@ -185,7 +185,7 @@ Executar sempre em branches curtas criadas a partir da `main` atualizada:
 3. **`docs/payments-async-closeout`** — atualizacao de `docs/docker.md`, `docs/production-deploy.md`, `docs/workflows.md` e movimentacao deste plano para `docs/plans/completed/`.
 
 ### Criterios Objetivos de Conclusao
-- [ ] `Payment.Status.EXPIRED` adicionado com migracao gerada via `python manage.py makemigrations` (nunca manual).
+- [x] `Payment.Status.EXPIRED` adicionado com migracao gerada via `python manage.py makemigrations` (nunca manual).
 - [ ] `CELERY_BEAT_SCHEDULE` configurado e servico `celery-beat` presente em `docker-compose.yml` e `docker-compose.prod.yml` (1 replica).
 - [ ] Lock distribuido no Redis impedindo execucoes sobrepostas de cada task periodica.
 - [ ] Nenhuma chamada HTTP ao Mercado Pago executa dentro de `transaction.atomic()`.

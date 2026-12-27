@@ -59,6 +59,21 @@ class PaymentWebhookResult:
     external_reference: str = ""
 
 
+@dataclass(frozen=True)
+class PaymentStatusResult:
+    provider: str
+    provider_payment_id: str
+    provider_status: str
+    paid: bool
+    raw_payload: dict[str, Any]
+    paid_at: datetime | None = None
+    external_reference: str = ""
+    checkout_url: str = ""
+    payment_code: str = ""
+    qr_code_base64: str = ""
+    expires_at: datetime | None = None
+
+
 class PaymentGateway:
     provider: str
 
@@ -66,4 +81,14 @@ class PaymentGateway:
         raise NotImplementedError
 
     def parse_webhook(self, payload, headers, query_params) -> PaymentWebhookResult:
+        raise NotImplementedError
+
+    def get_payment_status(
+        self, provider_payment_id: str
+    ) -> PaymentStatusResult | None:
+        raise NotImplementedError
+
+    def find_payment_by_external_reference(
+        self, payment_id: str
+    ) -> PaymentStatusResult | None:
         raise NotImplementedError

@@ -5,6 +5,7 @@ import logging
 from datetime import datetime
 from decimal import Decimal
 from urllib.error import HTTPError, URLError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from django.conf import settings
@@ -15,6 +16,7 @@ from payments.gateways.base import (
     PaymentGateway,
     PaymentGatewayDefinitiveError,
     PaymentGatewayTransientError,
+    PaymentStatusResult,
     PaymentWebhookResult,
     PixChargeRequest,
     PixChargeResult,
@@ -113,10 +115,83 @@ class MercadoPagoPaymentGateway(PaymentGateway):
             extra_headers={"X-Idempotency-Key": idempotency_key},
         )
 
-    def get(self, path):
-        return self.request("GET", path)
+    def get(self, path, allow_not_found=False):
+        return self.request("GET", path, allow_not_found=allow_not_found)
 
-    def request(self, method, path, payload=None, extra_headers=None):
+    def get_payment_status(
+        self, provider_payment_id: str
+    ) -> PaymentStatusResult | None:
+        if not self.access_token:
+            raise ValidationError(
+                {"provider": "MERCADO_PAGO_ACCESS_TOKEN nao configurado."}
+            )
+        if not provider_payment_id:
+            return None
+
+        provider_payment = self.get(
+            f"/v1/payments/{quote(str(provider_payment_id), safe='')}",
+            allow_not_found=True,
+        )
+        if not provider_payment:
+            return None
+        return self._map_payment_status(provider_payment)
+
+    def find_payment_by_external_reference(
+        self, payment_id: str
+    ) -> PaymentStatusResult | None:
+        if not self.access_token:
+            raise ValidationError(
+                {"provider": "MERCADO_PAGO_ACCESS_TOKEN nao configurado."}
+            )
+        if not payment_id:
+            return None
+
+        response = self.get(
+            f"/v1/payments/search?external_reference={quote(str(payment_id), safe='')}"
+        )
+        results = response.get("results") if isinstance(response, dict) else None
+        if not results:
+            return None
+
+        selected = next(
+            (item for item in results if item.get("status") == "approved"),
+            results[0],
+        )
+        return self._map_payment_status(selected)
+
+    def _map_payment_status(self, provider_payment) -> PaymentStatusResult:
+        provider_status = str(provider_payment.get("status", ""))
+        paid_at = self.parse_provider_datetime(
+            provider_payment.get("date_approved")
+            or provider_payment.get("money_release_date")
+        )
+        transaction_data = provider_payment.get("point_of_interaction", {}).get(
+            "transaction_data", {}
+        )
+        return PaymentStatusResult(
+            provider=self.provider,
+            provider_payment_id=str(provider_payment.get("id", "")),
+            provider_status=provider_status,
+            paid=provider_status == "approved",
+            raw_payload=provider_payment,
+            paid_at=paid_at,
+            external_reference=str(provider_payment.get("external_reference") or ""),
+            checkout_url=str(transaction_data.get("ticket_url", "")),
+            payment_code=str(transaction_data.get("qr_code", "")),
+            qr_code_base64=str(transaction_data.get("qr_code_base64", "")),
+            expires_at=self.parse_provider_datetime(
+                provider_payment.get("date_of_expiration")
+            ),
+        )
+
+    def request(
+        self,
+        method,
+        path,
+        payload=None,
+        extra_headers=None,
+        allow_not_found=False,
+    ):
         body = None
         headers = {
             "Authorization": f"Bearer {self.access_token}",
@@ -138,6 +213,8 @@ class MercadoPagoPaymentGateway(PaymentGateway):
             with urlopen(request, timeout=self.timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
+            if allow_not_found and exc.code == 404:
+                return None
             detail = exc.read().decode("utf-8")
             logger.error(
                 "Mercado Pago API request failed: method=%s path=%s status=%s",
