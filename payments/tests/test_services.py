@@ -340,7 +340,9 @@ class PaymentServiceTests(TestCase):
         fake_gateway = MagicMock()
         fake_gateway.create_pix_charge.side_effect = fake_create_pix_charge
 
-        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+        with patch(
+            "payments.services.charges.get_payment_gateway", return_value=fake_gateway
+        ):
             with self.assertRaises(PaymentGatewayTransientError):
                 create_payment_for_appointment(
                     self.customer,
@@ -385,7 +387,7 @@ class PaymentServiceTests(TestCase):
         )
 
         with patch(
-            "payments.services.get_payment_gateway", return_value=failing_gateway
+            "payments.services.charges.get_payment_gateway", return_value=failing_gateway
         ):
             with self.assertRaises(PaymentGatewayDefinitiveError):
                 create_payment_for_appointment(
@@ -562,7 +564,9 @@ class PaymentConcurrencyTests(TransactionTestCase):
             finally:
                 connections.close_all()
 
-        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+        with patch(
+            "payments.services.charges.get_payment_gateway", return_value=fake_gateway
+        ):
             with ThreadPoolExecutor(max_workers=4) as executor:
                 results = list(executor.map(worker, range(4)))
 
@@ -589,7 +593,9 @@ class PaymentConcurrencyTests(TransactionTestCase):
         fake_gateway = MagicMock()
         fake_gateway.create_pix_charge.side_effect = fake_create_pix_charge
 
-        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+        with patch(
+            "payments.services.charges.get_payment_gateway", return_value=fake_gateway
+        ):
             payment, created = create_payment_for_appointment(
                 self.customer,
                 self.appointment.id,
@@ -626,7 +632,9 @@ class PaymentConcurrencyTests(TransactionTestCase):
         fake_gateway = MagicMock()
         fake_gateway.get_payment_status.side_effect = fake_get_status
 
-        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+        with patch(
+            "payments.services.common.get_payment_gateway", return_value=fake_gateway
+        ):
             reconcile_outcome = reconcile_payment(payment.id)
             expire_outcome = expire_payment(payment.id)
 
@@ -685,7 +693,13 @@ class PaymentConcurrencyTests(TransactionTestCase):
             finally:
                 connections.close_all()
 
-        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+        with (
+            patch("payments.services.common.get_payment_gateway", return_value=fake_gateway),
+            patch(
+                "payments.services.webhooks.get_payment_gateway",
+                return_value=fake_gateway,
+            ),
+        ):
             with ThreadPoolExecutor(max_workers=2) as executor:
                 f1 = executor.submit(run_reconcile)
                 f2 = executor.submit(run_webhook)
@@ -745,7 +759,9 @@ class PaymentReconciliationAndExpirationTests(TestCase):
             )
         )
 
-        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+        with patch(
+            "payments.services.common.get_payment_gateway", return_value=fake_gateway
+        ):
             with self.captureOnCommitCallbacks(execute=True):
                 summary = reconcile_stuck_payments()
 
@@ -805,7 +821,9 @@ class PaymentReconciliationAndExpirationTests(TestCase):
         fake_gateway = MagicMock()
         fake_gateway.find_payment_by_external_reference.side_effect = fake_find_by_ref
 
-        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+        with patch(
+            "payments.services.common.get_payment_gateway", return_value=fake_gateway
+        ):
             summary = reconcile_stuck_payments()
 
         init_pending.refresh_from_db()
@@ -884,7 +902,9 @@ class PaymentReconciliationAndExpirationTests(TestCase):
         fake_gateway = MagicMock()
         fake_gateway.get_payment_status.side_effect = fake_status
 
-        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+        with patch(
+            "payments.services.common.get_payment_gateway", return_value=fake_gateway
+        ):
             summary = reconcile_stuck_payments()
 
         p_error.refresh_from_db()
@@ -1006,7 +1026,9 @@ class PaymentReconciliationAndExpirationTests(TestCase):
         fake_gateway = MagicMock()
         fake_gateway.get_payment_status.side_effect = fake_status
 
-        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+        with patch(
+            "payments.services.common.get_payment_gateway", return_value=fake_gateway
+        ):
             with self.captureOnCommitCallbacks(execute=True):
                 summary = expire_unpaid_payments_and_appointments()
 
@@ -1021,4 +1043,128 @@ class PaymentReconciliationAndExpirationTests(TestCase):
         self.assertEqual(self.appointment.status, Appointment.Status.CONFIRMED)
         self.assertEqual(deferred_payment.status, Payment.Status.PENDING)
         self.assertEqual(appt2.status, Appointment.Status.PENDING)
+        email_delay_mock.assert_called_once_with(str(self.appointment.id))
+
+    @patch("payments.services.send_appointment_confirmation_email.delay")
+    def test_reconcile_payment_locks_appointment_before_payment(
+        self, email_delay_mock
+    ):
+        payment = Payment.objects.create(
+            user=self.customer,
+            appointment=self.appointment,
+            amount=self.service.price,
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="mp-lock-order-reconcile",
+            status=Payment.Status.PENDING,
+            idempotency_key="lock-order-reconcile-key",
+        )
+        fake_gateway = MagicMock()
+        fake_gateway.get_payment_status.return_value = PaymentStatusResult(
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="mp-lock-order-reconcile",
+            provider_status="approved",
+            paid=True,
+            paid_at=timezone.now(),
+            external_reference=str(payment.id),
+            raw_payload={"id": "mp-lock-order-reconcile", "status": "approved"},
+        )
+
+        lock_order = []
+        orig_appt_sfu = Appointment.objects.select_for_update
+        orig_payment_sfu = Payment.objects.select_for_update
+
+        def track_appt_sfu(*args, **kwargs):
+            lock_order.append("Appointment")
+            return orig_appt_sfu(*args, **kwargs)
+
+        def track_payment_sfu(*args, **kwargs):
+            lock_order.append("Payment")
+            return orig_payment_sfu(*args, **kwargs)
+
+        with (
+            patch(
+                "payments.services.common.get_payment_gateway",
+                return_value=fake_gateway,
+            ),
+            patch.object(
+                Appointment.objects,
+                "select_for_update",
+                side_effect=track_appt_sfu,
+            ),
+            patch.object(
+                Payment.objects,
+                "select_for_update",
+                side_effect=track_payment_sfu,
+            ),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            outcome = reconcile_payment(payment.id)
+
+        self.assertEqual(outcome, "paid")
+        self.assertEqual(lock_order, ["Appointment", "Payment"])
+        email_delay_mock.assert_called_once_with(str(self.appointment.id))
+
+    @patch("payments.services.send_appointment_confirmation_email.delay")
+    def test_process_payment_webhook_locks_appointment_before_payment(
+        self, email_delay_mock
+    ):
+        payment = Payment.objects.create(
+            user=self.customer,
+            appointment=self.appointment,
+            amount=self.service.price,
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="mp-lock-order-webhook",
+            status=Payment.Status.PENDING,
+            idempotency_key="lock-order-webhook-key",
+        )
+        fake_gateway = MagicMock()
+        fake_gateway.parse_webhook.return_value = MagicMock(
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_event_id="evt-lock-order-1",
+            provider_payment_id="mp-lock-order-webhook",
+            event_type="payment",
+            action="payment.updated",
+            provider_status="approved",
+            paid=True,
+            paid_at=timezone.now(),
+            external_reference=str(payment.id),
+            raw_payload={"id": "evt-lock-order-1"},
+        )
+
+        lock_order = []
+        orig_appt_sfu = Appointment.objects.select_for_update
+        orig_payment_sfu = Payment.objects.select_for_update
+
+        def track_appt_sfu(*args, **kwargs):
+            lock_order.append("Appointment")
+            return orig_appt_sfu(*args, **kwargs)
+
+        def track_payment_sfu(*args, **kwargs):
+            lock_order.append("Payment")
+            return orig_payment_sfu(*args, **kwargs)
+
+        with (
+            patch(
+                "payments.services.webhooks.get_payment_gateway",
+                return_value=fake_gateway,
+            ),
+            patch.object(
+                Appointment.objects,
+                "select_for_update",
+                side_effect=track_appt_sfu,
+            ),
+            patch.object(
+                Payment.objects,
+                "select_for_update",
+                side_effect=track_payment_sfu,
+            ),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            _, processed = process_payment_webhook(
+                {"id": "evt-lock-order-1"},
+                provider=Payment.Provider.MERCADO_PAGO,
+            )
+
+        self.assertTrue(processed)
+        self.assertEqual(lock_order, ["Appointment", "Payment"])
         email_delay_mock.assert_called_once_with(str(self.appointment.id))
