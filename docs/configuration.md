@@ -37,6 +37,13 @@ As configuracoes locais ficam em `.env`. Use `.env.example` como base.
 | `PAYMENT_WEBHOOK_BASE_URL` | Nao | Base publica usada para montar URL de webhook enviada ao gateway (exige HTTPS em producao com `mercado_pago`) |
 | `MERCADO_PAGO_ACCESS_TOKEN` | Nao | Access token usado pelo adapter Mercado Pago (obrigatorio em producao com `PAYMENT_GATEWAY=mercado_pago`) |
 | `MERCADO_PAGO_WEBHOOK_SECRET` | Nao | Secret usado para validar assinatura dos webhooks Mercado Pago (obrigatorio em producao com `PAYMENT_GATEWAY=mercado_pago`) |
+| `PAYMENT_RECONCILE_INTERVAL_SECONDS` | Nao | Intervalo em segundos da task periodica de reconciliacao de pagamentos (padrao `120`) |
+| `PAYMENT_EXPIRE_INTERVAL_SECONDS` | Nao | Intervalo em segundos da task periodica de expiracao de pagamentos e agendamentos (padrao `60`) |
+| `PAYMENT_RECONCILE_MIN_AGE_SECONDS` | Nao | Idade minima em segundos de pagamentos `initiated`/`pending` antes de reconciliar com o gateway (padrao `120`) |
+| `PAYMENT_INITIATED_GRACE_MINUTES` | Nao | Prazo de tolerancia em minutos para marcar `initiated` nao encontrado no gateway como `failed` (padrao `15`) |
+| `PAYMENT_RESERVATION_TTL_MINUTES` | Nao | Prazo padrao em minutos para expirar pagamento ativo sem `expires_at` preenchido (padrao `30`) |
+| `APPOINTMENT_PENDING_TTL_MINUTES` | Nao | Prazo em minutos para expirar agendamentos `pending` abandonados sem pagamento vinculado (padrao `30`) |
+| `PAYMENT_TASK_BATCH_SIZE` | Nao | Quantidade maxima de registros processados por rodada das tasks periodicas de pagamento (padrao `50`) |
 | `DJANGO_LOG_LEVEL` | Nao | Nivel de log dos loggers da aplicacao e Celery (padrao `INFO`) |
 | `DJANGO_FRAMEWORK_LOG_LEVEL` | Nao | Nivel de log do logger `django` (padrao `INFO`) |
 

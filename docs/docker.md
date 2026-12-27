@@ -8,6 +8,7 @@
 | `redis` | Broker Celery |
 | `web` | API Django |
 | `celery` | Worker de tasks |
+| `celery-beat` | Agendador Celery Beat para reconciliacao e expiracao periodica de pagamentos |
 | `docs` | Documentacao MkDocs servida por Nginx |
 
 ## Subir tudo
@@ -48,7 +49,7 @@ http://localhost:8000/api/schema/
 Para publicar em ambiente de producao sem `runserver` e sem expor portas de banco/Redis:
 
 1. Copie `.env.prod.example` para `.env.prod` no servidor e preencha segredos reais (`SECRET_KEY`, `POSTGRES_PASSWORD`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS` e chaves de integracao).
-2. Suba os servicos com Gunicorn + WhiteNoise + PostgreSQL + Redis + Celery:
+2. Suba os servicos com Gunicorn + WhiteNoise + PostgreSQL + Redis + Celery + Celery Beat (mantendo exatamente **1 replica** de `celery-beat`, com `--schedule=/tmp/celerybeat-schedule`):
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
@@ -59,7 +60,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod exec web python m
 3. Consulte logs e saude da API:
 
 ```bash
-docker compose -f docker-compose.prod.yml --env-file .env.prod logs -f web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod logs -f web celery celery-beat
 curl -fsS -H "Host: api.seudominio.com.br" -H "X-Forwarded-Proto: https" http://127.0.0.1:8000/api/v1/health/
 ```
 

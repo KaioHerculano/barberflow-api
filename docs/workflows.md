@@ -152,7 +152,7 @@ Idempotency-Key: payment-create-key
 }
 ```
 
-Resultado: cria ou retorna o pagamento pendente do agendamento autenticado, usando o valor do servico.
+Resultado: inicia a cobranca em `initiated` e transiciona para `pending` apos confirmacao do gateway, retornando o pagamento ativo do agendamento autenticado com o valor do servico e prevenindo cobrancas duplicadas via `Idempotency-Key` e controle de lease.
 
 Quando `PAYMENT_GATEWAY=mercado_pago`, a resposta inclui dados de Pix retornados pelo gateway, como `payment_code`, `qr_code_base64` e `checkout_url`.
 
@@ -171,7 +171,14 @@ Authorization: Bearer customer-access-token
 POST /api/v1/payments/webhook/
 ```
 
-Resultado: processa o evento de forma idempotente. Quando o gateway informa pagamento aprovado para um pagamento pendente, o pagamento vira `paid`, o agendamento vira `confirmed` e o e-mail de confirmacao e disparado.
+Resultado: processa o evento de forma idempotente. Quando o gateway informa pagamento aprovado para um pagamento ativo (`initiated` ou `pending`), o pagamento vira `paid`, o agendamento vira `confirmed` e o e-mail de confirmacao e disparado.
+
+## Reconciliacao periodica e expiracao automatica
+
+Os pagamentos possuem os status `initiated`, `pending`, `paid`, `failed`, `cancelled` e `expired`. Duas tasks periodicas agendadas pelo Celery Beat garantem consistencia mesmo sem recebimento de webhook ou em caso de abandono:
+
+- **Reconciliacao (`reconcile_stuck_payments_task`):** consulta pagamentos `mercado_pago` presos em `initiated` ou `pending` (por `provider_payment_id` ou `external_reference`), atualizando para `paid` (confirmando o agendamento e disparando o e-mail de confirmacao), `pending`, `cancelled` ou `failed` (apos o prazo de tolerancia `PAYMENT_INITIATED_GRACE_MINUTES`). Executa com lock distribuido no Redis (`payments:lock:reconcile_stuck_payments`) e isolamento de falhas por item no lote.
+- **Expiracao automatica (`expire_unpaid_payments_and_appointments_task`):** expira pagamentos ativos vencidos para `expired` e transiciona agendamentos `pending` correspondentes (bem como agendamentos `pending` abandonados sem pagamento apos `APPOINTMENT_PENDING_TTL_MINUTES`) para `expired`, liberando o horario em `list_available_slots`. Para `mercado_pago`, consulta o status no gateway antes de expirar: se o pagamento ja estiver `approved`, confirma como `paid` (nunca expira) e, em erro transitorio, adia a expiracao para a proxima rodada. Protegida pelo lock distribuido `payments:lock:expire_unpaid_payments`.
 
 ## Cancelar agendamento
 
