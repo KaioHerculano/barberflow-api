@@ -13,6 +13,7 @@ from app.exceptions import ConflictError
 from payments.gateways.base import (
     PaymentGatewayDefinitiveError,
     PaymentGatewayTransientError,
+    PaymentStatusResult,
     PixChargeResult,
 )
 from payments.models import Payment, PaymentWebhookEvent
@@ -20,10 +21,15 @@ from payments.services import (
     PAYMENT_CHARGE_LEASE_SECONDS,
     apply_charge_result,
     create_payment_for_appointment,
+    expire_payment,
+    expire_unpaid_payments_and_appointments,
     process_payment_webhook,
+    reconcile_payment,
+    reconcile_stuck_payments,
 )
 from payments.tests.factories import FakeData
 from scheduling.models import Appointment
+from scheduling.selectors import list_available_slots
 
 
 class PaymentServiceTests(TestCase):
@@ -593,3 +599,426 @@ class PaymentConcurrencyTests(TransactionTestCase):
         self.assertTrue(created)
         self.assertEqual(payment.status, Payment.Status.PENDING)
         self.assertEqual(in_atomic_flags, [False])
+
+    def test_reconcile_and_expire_run_gateway_calls_outside_atomic_transaction(self):
+        payment = Payment.objects.create(
+            user=self.customer,
+            appointment=self.appointment,
+            amount=self.service.price,
+            status=Payment.Status.PENDING,
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="mp-tx-check-1",
+            idempotency_key="mp-tx-check-key",
+            expires_at=timezone.now() - timedelta(minutes=5),
+        )
+        in_atomic_flags = []
+
+        def fake_get_status(provider_payment_id):
+            in_atomic_flags.append(connection.in_atomic_block)
+            return PaymentStatusResult(
+                provider=Payment.Provider.MERCADO_PAGO,
+                provider_payment_id=provider_payment_id,
+                provider_status="pending",
+                paid=False,
+                raw_payload={"id": provider_payment_id, "status": "pending"},
+            )
+
+        fake_gateway = MagicMock()
+        fake_gateway.get_payment_status.side_effect = fake_get_status
+
+        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+            reconcile_outcome = reconcile_payment(payment.id)
+            expire_outcome = expire_payment(payment.id)
+
+        self.assertEqual(reconcile_outcome, "pending")
+        self.assertEqual(expire_outcome, "expired")
+        self.assertEqual(in_atomic_flags, [False, False])
+
+    @patch("payments.services.send_appointment_confirmation_email.delay")
+    def test_concurrent_webhook_and_reconciliation_confirm_once(
+        self, email_delay_mock
+    ):
+        self.appointment.status = Appointment.Status.PENDING
+        self.appointment.save(update_fields=["status", "updated_at"])
+        payment = Payment.objects.create(
+            user=self.customer,
+            appointment=self.appointment,
+            amount=self.service.price,
+            status=Payment.Status.PENDING,
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="mp-concurrent-confirm-1",
+            idempotency_key="mp-concurrent-confirm-key",
+        )
+        fake_gateway = MagicMock()
+        fake_gateway.get_payment_status.return_value = PaymentStatusResult(
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="mp-concurrent-confirm-1",
+            provider_status="approved",
+            paid=True,
+            raw_payload={"id": "mp-concurrent-confirm-1", "status": "approved"},
+        )
+        fake_gateway.parse_webhook.return_value = MagicMock(
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_event_id="evt-concurrent-1",
+            provider_payment_id="mp-concurrent-confirm-1",
+            event_type="payment",
+            action="payment.updated",
+            provider_status="approved",
+            paid=True,
+            paid_at=timezone.now(),
+            external_reference=str(payment.id),
+            raw_payload={"id": "evt-concurrent-1"},
+        )
+
+        def run_reconcile():
+            try:
+                return reconcile_payment(payment.id)
+            finally:
+                connections.close_all()
+
+        def run_webhook():
+            try:
+                return process_payment_webhook(
+                    {"id": "evt-concurrent-1"},
+                    provider=Payment.Provider.MERCADO_PAGO,
+                )
+            finally:
+                connections.close_all()
+
+        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                f1 = executor.submit(run_reconcile)
+                f2 = executor.submit(run_webhook)
+                f1.result()
+                f2.result()
+
+        payment.refresh_from_db()
+        self.appointment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.PAID)
+        self.assertEqual(self.appointment.status, Appointment.Status.CONFIRMED)
+        email_delay_mock.assert_called_once_with(str(self.appointment.id))
+
+
+class PaymentReconciliationAndExpirationTests(TestCase):
+    def setUp(self):
+        self.fake = FakeData()
+        self.company = self.fake.company()
+        self.customer = self.fake.user()
+        self.barber = self.fake.barber(self.company)
+        self.service = self.fake.service(self.company)
+        self.fake.assignment(self.barber, self.service)
+        self.appointment = self.fake.appointment(
+            self.company,
+            self.customer,
+            self.barber,
+            self.service,
+            status=Appointment.Status.PENDING,
+        )
+
+    @patch("payments.services.send_appointment_confirmation_email.delay")
+    def test_reconcile_initiated_approved_confirms_payment_and_appointment(
+        self, email_delay_mock
+    ):
+        payment = Payment.objects.create(
+            user=self.customer,
+            appointment=self.appointment,
+            amount=self.service.price,
+            status=Payment.Status.INITIATED,
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="",
+            idempotency_key="reconcile-init-approved-key",
+            charge_attempt_started_at=timezone.now() - timedelta(minutes=5),
+        )
+        Payment.objects.filter(id=payment.id).update(
+            created_at=timezone.now() - timedelta(minutes=5)
+        )
+
+        fake_gateway = MagicMock()
+        fake_gateway.find_payment_by_external_reference.return_value = (
+            PaymentStatusResult(
+                provider=Payment.Provider.MERCADO_PAGO,
+                provider_payment_id="mp-found-1",
+                provider_status="approved",
+                paid=True,
+                paid_at=timezone.now(),
+                raw_payload={"id": "mp-found-1", "status": "approved"},
+            )
+        )
+
+        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+            with self.captureOnCommitCallbacks(execute=True):
+                summary = reconcile_stuck_payments()
+
+        payment.refresh_from_db()
+        self.appointment.refresh_from_db()
+        self.assertEqual(summary["paid"], 1)
+        self.assertEqual(payment.status, Payment.Status.PAID)
+        self.assertEqual(payment.provider_payment_id, "mp-found-1")
+        self.assertIsNone(payment.charge_attempt_started_at)
+        self.assertEqual(self.appointment.status, Appointment.Status.CONFIRMED)
+        email_delay_mock.assert_called_once_with(str(self.appointment.id))
+
+    def test_reconcile_initiated_pending_promotes_to_pending_and_missing_marks_failed(
+        self,
+    ):
+        init_pending = Payment.objects.create(
+            user=self.customer,
+            appointment=self.appointment,
+            amount=self.service.price,
+            status=Payment.Status.INITIATED,
+            provider=Payment.Provider.MERCADO_PAGO,
+            idempotency_key="reconcile-init-pending-key",
+            charge_attempt_started_at=timezone.now() - timedelta(minutes=5),
+        )
+        other_appointment = self.fake.appointment(
+            self.company,
+            self.customer,
+            self.barber,
+            self.service,
+            status=Appointment.Status.PENDING,
+        )
+        init_missing = Payment.objects.create(
+            user=self.customer,
+            appointment=other_appointment,
+            amount=self.service.price,
+            status=Payment.Status.INITIATED,
+            provider=Payment.Provider.MERCADO_PAGO,
+            idempotency_key="reconcile-init-missing-key",
+            charge_attempt_started_at=timezone.now() - timedelta(minutes=20),
+        )
+        Payment.objects.filter(id=init_missing.id).update(
+            created_at=timezone.now() - timedelta(minutes=20)
+        )
+
+        def fake_find_by_ref(payment_id):
+            if str(payment_id) == str(init_pending.id):
+                return PaymentStatusResult(
+                    provider=Payment.Provider.MERCADO_PAGO,
+                    provider_payment_id="mp-pending-1",
+                    provider_status="pending",
+                    paid=False,
+                    payment_code="qr-code-recovered",
+                    raw_payload={"id": "mp-pending-1", "status": "pending"},
+                )
+            return None
+
+        fake_gateway = MagicMock()
+        fake_gateway.find_payment_by_external_reference.side_effect = fake_find_by_ref
+
+        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+            summary = reconcile_stuck_payments()
+
+        init_pending.refresh_from_db()
+        init_missing.refresh_from_db()
+        self.assertEqual(summary["pending"], 1)
+        self.assertEqual(summary["failed"], 1)
+        self.assertEqual(init_pending.status, Payment.Status.PENDING)
+        self.assertEqual(init_pending.payment_code, "qr-code-recovered")
+        self.assertEqual(init_missing.status, Payment.Status.FAILED)
+
+    def test_reconcile_handles_cancelled_rejected_and_isolates_transient_errors(self):
+        p_error = Payment.objects.create(
+            user=self.customer,
+            appointment=self.appointment,
+            amount=self.service.price,
+            status=Payment.Status.PENDING,
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="mp-err-1",
+            idempotency_key="reconcile-err-key",
+        )
+        appt2 = self.fake.appointment(
+            self.company,
+            self.customer,
+            self.barber,
+            self.service,
+            status=Appointment.Status.PENDING,
+        )
+        p_cancelled = Payment.objects.create(
+            user=self.customer,
+            appointment=appt2,
+            amount=self.service.price,
+            status=Payment.Status.PENDING,
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="mp-cancel-1",
+            idempotency_key="reconcile-cancel-key",
+        )
+        appt3 = self.fake.appointment(
+            self.company,
+            self.customer,
+            self.barber,
+            self.service,
+            status=Appointment.Status.PENDING,
+        )
+        p_rejected = Payment.objects.create(
+            user=self.customer,
+            appointment=appt3,
+            amount=self.service.price,
+            status=Payment.Status.PENDING,
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="mp-reject-1",
+            idempotency_key="reconcile-reject-key",
+        )
+        Payment.objects.filter(id__in=[p_error.id, p_cancelled.id, p_rejected.id]).update(
+            updated_at=timezone.now() - timedelta(minutes=10)
+        )
+
+        def fake_status(provider_payment_id):
+            if provider_payment_id == "mp-err-1":
+                raise PaymentGatewayTransientError()
+            if provider_payment_id == "mp-cancel-1":
+                return PaymentStatusResult(
+                    provider=Payment.Provider.MERCADO_PAGO,
+                    provider_payment_id="mp-cancel-1",
+                    provider_status="cancelled",
+                    paid=False,
+                    raw_payload={"status": "cancelled"},
+                )
+            return PaymentStatusResult(
+                provider=Payment.Provider.MERCADO_PAGO,
+                provider_payment_id="mp-reject-1",
+                provider_status="rejected",
+                paid=False,
+                raw_payload={"status": "rejected"},
+            )
+
+        fake_gateway = MagicMock()
+        fake_gateway.get_payment_status.side_effect = fake_status
+
+        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+            summary = reconcile_stuck_payments()
+
+        p_error.refresh_from_db()
+        p_cancelled.refresh_from_db()
+        p_rejected.refresh_from_db()
+        self.assertEqual(summary["errors"], 1)
+        self.assertEqual(summary["cancelled"], 1)
+        self.assertEqual(summary["failed"], 1)
+        self.assertEqual(p_error.status, Payment.Status.PENDING)
+        self.assertEqual(p_cancelled.status, Payment.Status.CANCELLED)
+        self.assertEqual(p_rejected.status, Payment.Status.FAILED)
+
+    def test_expire_unpaid_payments_and_abandoned_appointments_releases_slots(self):
+        from scheduling.models import WorkingHour
+
+        target_date = timezone.localdate() + timedelta(days=2)
+        WorkingHour.objects.create(
+            company=self.company,
+            weekday=target_date.weekday(),
+            start_time=datetime(2026, 7, 24, 9, 0).time(),
+            end_time=datetime(2026, 7, 24, 10, 0).time(),
+        )
+        appt_with_expired_pix = Appointment.objects.create(
+            company=self.company,
+            customer=self.customer,
+            barber=self.barber,
+            service=self.service,
+            appointment_date=target_date,
+            start_time=datetime(2026, 7, 24, 9, 0).time(),
+            end_time=datetime(2026, 7, 24, 9, 30).time(),
+            status=Appointment.Status.PENDING,
+        )
+        expired_payment = Payment.objects.create(
+            user=self.customer,
+            appointment=appt_with_expired_pix,
+            amount=self.service.price,
+            status=Payment.Status.PENDING,
+            provider=Payment.Provider.INTERNAL,
+            provider_payment_id="internal-expired-1",
+            idempotency_key="expire-pix-key",
+            expires_at=timezone.now() - timedelta(minutes=1),
+        )
+        # Abandoned appointment without any Payment
+        Appointment.objects.filter(id=self.appointment.id).update(
+            created_at=timezone.now() - timedelta(minutes=45)
+        )
+
+        # Slot 09:00 is blocked before expiration
+        slots_before = list_available_slots(
+            self.company, self.barber, self.service, target_date
+        )
+        self.assertNotIn({"start_time": "09:00", "end_time": "09:30"}, slots_before)
+
+        summary = expire_unpaid_payments_and_appointments()
+        # Running a second time is idempotent
+        second_summary = expire_unpaid_payments_and_appointments()
+
+        expired_payment.refresh_from_db()
+        appt_with_expired_pix.refresh_from_db()
+        self.appointment.refresh_from_db()
+        self.assertEqual(summary["expired_payments"], 1)
+        self.assertEqual(summary["expired_appointments"], 1)
+        self.assertEqual(second_summary["expired_payments"], 0)
+        self.assertEqual(second_summary["expired_appointments"], 0)
+        self.assertEqual(expired_payment.status, Payment.Status.EXPIRED)
+        self.assertEqual(appt_with_expired_pix.status, Appointment.Status.EXPIRED)
+        self.assertEqual(self.appointment.status, Appointment.Status.EXPIRED)
+
+        # Slot 09:00 is available again after expiration
+        slots_after = list_available_slots(
+            self.company, self.barber, self.service, target_date
+        )
+        self.assertIn({"start_time": "09:00", "end_time": "09:30"}, slots_after)
+
+    @patch("payments.services.send_appointment_confirmation_email.delay")
+    def test_expire_confirms_approved_mp_payment_and_defers_on_transient_error(
+        self, email_delay_mock
+    ):
+        approved_payment = Payment.objects.create(
+            user=self.customer,
+            appointment=self.appointment,
+            amount=self.service.price,
+            status=Payment.Status.PENDING,
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="mp-paid-before-expire",
+            idempotency_key="mp-paid-before-expire-key",
+            expires_at=timezone.now() - timedelta(minutes=2),
+        )
+        appt2 = self.fake.appointment(
+            self.company,
+            self.customer,
+            self.barber,
+            self.service,
+            status=Appointment.Status.PENDING,
+        )
+        deferred_payment = Payment.objects.create(
+            user=self.customer,
+            appointment=appt2,
+            amount=self.service.price,
+            status=Payment.Status.PENDING,
+            provider=Payment.Provider.MERCADO_PAGO,
+            provider_payment_id="mp-transient-before-expire",
+            idempotency_key="mp-transient-before-expire-key",
+            expires_at=timezone.now() - timedelta(minutes=2),
+        )
+
+        def fake_status(provider_payment_id):
+            if provider_payment_id == "mp-paid-before-expire":
+                return PaymentStatusResult(
+                    provider=Payment.Provider.MERCADO_PAGO,
+                    provider_payment_id="mp-paid-before-expire",
+                    provider_status="approved",
+                    paid=True,
+                    paid_at=timezone.now(),
+                    raw_payload={"id": "mp-paid-before-expire", "status": "approved"},
+                )
+            raise PaymentGatewayTransientError()
+
+        fake_gateway = MagicMock()
+        fake_gateway.get_payment_status.side_effect = fake_status
+
+        with patch("payments.services.get_payment_gateway", return_value=fake_gateway):
+            with self.captureOnCommitCallbacks(execute=True):
+                summary = expire_unpaid_payments_and_appointments()
+
+        approved_payment.refresh_from_db()
+        self.appointment.refresh_from_db()
+        deferred_payment.refresh_from_db()
+        appt2.refresh_from_db()
+        self.assertEqual(summary["confirmed_payments"], 1)
+        self.assertEqual(summary["deferred_payments"], 1)
+        self.assertEqual(summary["expired_payments"], 0)
+        self.assertEqual(approved_payment.status, Payment.Status.PAID)
+        self.assertEqual(self.appointment.status, Appointment.Status.CONFIRMED)
+        self.assertEqual(deferred_payment.status, Payment.Status.PENDING)
+        self.assertEqual(appt2.status, Appointment.Status.PENDING)
+        email_delay_mock.assert_called_once_with(str(self.appointment.id))
