@@ -43,6 +43,20 @@ EXPIRE_OUTCOME_KEYS = {
     "deferred": "deferred_payments",
     "skipped": "skipped_payments",
 }
+UNPAYABLE_APPOINTMENT_STATUS_ERRORS = {
+    Appointment.Status.CANCELLED: (
+        "cancelled",
+        "Agendamento cancelado nao pode ser pago.",
+    ),
+    Appointment.Status.COMPLETED: (
+        "completed",
+        "Agendamento concluido nao pode ser pago.",
+    ),
+    Appointment.Status.EXPIRED: (
+        "expired",
+        "Agendamento expirado nao pode ser pago.",
+    ),
+}
 
 
 def build_payment_idempotency_key():
@@ -67,30 +81,16 @@ def _parse_uuid(value):
 
 
 def validate_appointment_payable(appointment):
-    if appointment.status == Appointment.Status.CANCELLED:
-        logger.warning(
-            "Payment creation rejected for cancelled appointment: appointment_id=%s",
-            appointment.id,
-        )
-        raise ValidationError(
-            {"appointment": "Agendamento cancelado nao pode ser pago."}
-        )
-    if appointment.status == Appointment.Status.COMPLETED:
-        logger.warning(
-            "Payment creation rejected for completed appointment: appointment_id=%s",
-            appointment.id,
-        )
-        raise ValidationError(
-            {"appointment": "Agendamento concluido nao pode ser pago."}
-        )
-    if appointment.status == Appointment.Status.EXPIRED:
-        logger.warning(
-            "Payment creation rejected for expired appointment: appointment_id=%s",
-            appointment.id,
-        )
-        raise ValidationError(
-            {"appointment": "Agendamento expirado nao pode ser pago."}
-        )
+    error_info = UNPAYABLE_APPOINTMENT_STATUS_ERRORS.get(appointment.status)
+    if not error_info:
+        return
+    status_label, message = error_info
+    logger.warning(
+        "Payment creation rejected for %s appointment: appointment_id=%s",
+        status_label,
+        appointment.id,
+    )
+    raise ValidationError({"appointment": message})
 
 
 def get_existing_payment_for_idempotency_key(user, appointment_id, idempotency_key):
@@ -146,6 +146,20 @@ def _try_acquire_charge_lease(payment_id):
     return updated == 1
 
 
+def _acquire_lease_or_conflict(payment, appointment_id, *, log_in_progress=False):
+    if not _try_acquire_charge_lease(payment.id):
+        if log_in_progress:
+            logger.info(
+                "Payment charge already in progress: payment_id=%s appointment_id=%s",
+                payment.id,
+                appointment_id,
+            )
+        raise ConflictError(
+            "Pagamento ja esta em processamento para este agendamento."
+        )
+    payment.refresh_from_db()
+
+
 def _handle_existing_active_payment(payment, appointment_id, log_message):
     if payment.status == Payment.Status.PENDING and payment.provider_payment_id:
         logger.info(
@@ -157,16 +171,11 @@ def _handle_existing_active_payment(payment, appointment_id, log_message):
         return payment, False, False
 
     if payment.status == Payment.Status.INITIATED:
-        if not _try_acquire_charge_lease(payment.id):
-            logger.info(
-                "Payment charge already in progress: payment_id=%s appointment_id=%s",
-                payment.id,
-                appointment_id,
-            )
-            raise ConflictError(
-                "Pagamento ja esta em processamento para este agendamento."
-            )
-        payment.refresh_from_db()
+        _acquire_lease_or_conflict(
+            payment,
+            appointment_id,
+            log_in_progress=True,
+        )
         logger.info(
             "Payment charge lease acquired for retry: payment_id=%s appointment_id=%s",
             payment.id,
@@ -190,11 +199,7 @@ def _reserve_or_acquire_payment(user, appointment_id, idempotency_key=None):
                 user.id,
             )
             if payment.status == Payment.Status.INITIATED:
-                if not _try_acquire_charge_lease(payment.id):
-                    raise ConflictError(
-                        "Pagamento ja esta em processamento para este agendamento."
-                    )
-                payment.refresh_from_db()
+                _acquire_lease_or_conflict(payment, payment.appointment_id)
                 return payment, False, True
             return payment, False, False
 
@@ -298,9 +303,7 @@ def _mark_payment_failed(payment_id):
         payment = Payment.objects.select_for_update().filter(id=payment_id).first()
         if not payment or payment.status != Payment.Status.INITIATED:
             return
-        payment.status = Payment.Status.FAILED
-        payment.charge_attempt_started_at = None
-        payment.save(update_fields=["status", "charge_attempt_started_at", "updated_at"])
+        _mark_terminal_status_locked(payment, Payment.Status.FAILED)
 
 
 def ensure_payment_charge(payment):
@@ -394,13 +397,13 @@ def apply_charge_result(payment, charge_result):
         return locked_payment
 
 
-def _find_payment_for_webhook(webhook_result):
+def _locate_payment_for_webhook(webhook_result):
     payment = (
-        Payment.objects.select_for_update()
-        .filter(
+        Payment.objects.filter(
             provider=webhook_result.provider,
             provider_payment_id=webhook_result.provider_payment_id,
         )
+        .only("id", "appointment_id")
         .first()
     )
     if payment:
@@ -409,8 +412,8 @@ def _find_payment_for_webhook(webhook_result):
     external_ref_uuid = _parse_uuid(webhook_result.external_reference)
     if external_ref_uuid:
         return (
-            Payment.objects.select_for_update()
-            .filter(id=external_ref_uuid)
+            Payment.objects.filter(id=external_ref_uuid)
+            .only("id", "appointment_id")
             .first()
         )
     return None
@@ -468,14 +471,26 @@ def process_payment_webhook(payload, headers=None, query_params=None, provider=N
             )
             return event, False
 
-        payment = _find_payment_for_webhook(webhook_result)
-        if not payment:
+        payment_ref = _locate_payment_for_webhook(webhook_result)
+        if not payment_ref:
             logger.warning(
                 "Payment webhook references unknown payment: provider=%s event_id=%s provider_payment_id=%s",
                 webhook_result.provider,
                 webhook_result.provider_event_id,
                 webhook_result.provider_payment_id,
             )
+            raise Http404("No Payment matches the given query.")
+
+        Appointment.objects.select_for_update().filter(
+            id=payment_ref.appointment_id
+        ).first()
+        payment = (
+            Payment.objects.select_for_update()
+            .select_related("appointment")
+            .filter(id=payment_ref.id)
+            .first()
+        )
+        if not payment:
             raise Http404("No Payment matches the given query.")
 
         if webhook_result.paid and payment.status in Payment.ACTIVE_STATUSES:
@@ -690,6 +705,9 @@ def reconcile_payment(payment_id):
     status_result = _fetch_gateway_status_for_payment(payment)
 
     with transaction.atomic():
+        Appointment.objects.select_for_update().filter(
+            id=payment.appointment_id
+        ).first()
         locked_payment = (
             Payment.objects.select_for_update()
             .select_related("appointment")
