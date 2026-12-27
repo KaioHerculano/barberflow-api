@@ -1,7 +1,7 @@
 # Plano Tecnico — Tarefas Assincronas de Pagamentos e Reservas (`fenix-barbershop-api`)
 
-> [!IMPORTANT]
-> **Escopo deste documento:** este plano e exclusivamente tecnico/documental para execucao futura no repositorio `fenix-barbershop-api`. Nenhuma alteracao de codigo foi feita nesta etapa.
+> [!NOTE]
+> **Status:** Concluido nas entregas do plano — PR #29 (`docs/payments-async-tasks-plan`), PR #30 (`feat/payments-async-status-gateways`), PR #31 (`feat/payments-reconciliation-expiration`) e fechamento documental (`docs/payments-async-closeout`), com 258 testes passando e 97% de cobertura.
 
 ---
 

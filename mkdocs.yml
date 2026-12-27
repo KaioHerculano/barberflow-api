@@ -42,9 +42,9 @@ nav:
       - Completed:
           - Fases 01 a 08 — Core e Operacao: plans/completed/fases-01-a-08-core-e-operacao.md
           - Fase 09 — Producao e Observabilidade: plans/completed/fase-09-producao-e-observabilidade.md
+          - Pagamentos Assincronos (Reconciliacao e Expiracao): plans/completed/backend-payments-async-tasks-plan.md
       - Backlog:
           - Etapa 10 — Roadmap de Produto: plans/backlog/etapa-10-roadmap-de-produto.md
-          - Pagamentos Assincronos (Reconciliacao e Expiracao): plans/backlog/backend-payments-async-tasks-plan.md
           - Modularizacao de Payments Services: plans/backlog/backend-payments-services-modularization-plan.md
 
 plugins:
