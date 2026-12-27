@@ -82,7 +82,8 @@ O arquivo `docker-compose.prod.yml` isola a operacao de producao em relacao ao a
 | `db` | `postgres:15-alpine` | Banco relacional principal com healthcheck `pg_isready` | Volume `postgres_data`, rede `internal` (sem `ports` no host) |
 | `redis` | `redis:7-alpine` | Broker e backend de resultado do Celery (`--appendonly yes`) com healthcheck `redis-cli ping` | Volume `redis_data`, rede `internal` (sem `ports` no host) |
 | `web` | Build local (`INSTALL_DEV=false`) | API Django executada via **Gunicorn** com usuario nao-root (`appuser`) e arquivos estaticos servidos por **WhiteNoise** | Volumes `static_volume` (`/app/staticfiles`) e `media_volume` (`/app/media`), bind padrao `127.0.0.1:8000:8000` |
-| `celery` | Build local (`INSTALL_DEV=false`) | Worker Celery (`celery -A app worker`) para envio assincrono de e-mails transacionais | Rede `internal`, depende de `db` e `redis` saudaveis |
+| `celery` | Build local (`INSTALL_DEV=false`) | Worker Celery (`celery -A app worker`) para envio assincrono de e-mails transacionais e tasks periodicas de reconciliacao/expiracao de pagamentos | Rede `internal`, depende de `db` e `redis` saudaveis |
+| `celery-beat` | Build local (`INSTALL_DEV=false`) | Agendador Celery Beat (`celery -A app beat --schedule=/tmp/celerybeat-schedule`) para reconciliacao e expiracao periodica de pagamentos | Rede `internal`, depende de `db` e `redis` saudaveis; manter exatamente 1 replica |
 
 ### Diferencas essenciais para producao
 
@@ -90,6 +91,7 @@ O arquivo `docker-compose.prod.yml` isola a operacao de producao em relacao ao a
 - **Usuario nao-root:** o `Dockerfile` cria e utiliza `appuser`.
 - **Gunicorn (`gunicorn.conf.py`):** configuravel por `GUNICORN_BIND` (`0.0.0.0:8000`), `GUNICORN_WORKERS` (`3`), `GUNICORN_THREADS` (`2`), `GUNICORN_TIMEOUT` (`60`), `GUNICORN_GRACEFUL_TIMEOUT` (`30`) e `GUNICORN_LOG_LEVEL` (`info`), usando `/dev/shm` quando disponivel e escrevendo logs em `stdout`/`stderr`.
 - **Resiliencia e disco:** todos os servicos usam `restart: unless-stopped` e rotacao `json-file` (`max-size: "10m"`, `max-file: "5"`).
+- **Agendador unico (`celery-beat`):** execute sempre exatamente **1 replica** de `celery-beat` para evitar agendamento duplicado; locks distribuidos no Redis impedem execucoes sobrepostas caso uma rodada demore mais que o intervalo configurado.
 
 ### Cabecalhos esperados do proxy reverso
 
@@ -132,10 +134,10 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm web pyth
 docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm web python manage.py collectstatic --noinput
 ```
 
-### 4.4. Subir `web` (Gunicorn) e `celery`
+### 4.4. Subir `web` (Gunicorn), `celery` e `celery-beat`
 
 ```bash
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d web celery celery-beat
 docker compose -f docker-compose.prod.yml --env-file .env.prod ps
 ```
 
@@ -191,14 +193,14 @@ Todos os logs da aplicacao incluem `request_id` (`X-Request-ID`) e passam pelo f
 # Visao geral de status e healthchecks dos containers
 docker compose -f docker-compose.prod.yml --env-file .env.prod ps
 
-# Acompanhar logs em tempo real da API (Gunicorn/Django) e worker Celery
-docker compose -f docker-compose.prod.yml --env-file .env.prod logs -f --tail=100 web celery
+# Acompanhar logs em tempo real da API (Gunicorn/Django), worker Celery e Celery Beat
+docker compose -f docker-compose.prod.yml --env-file .env.prod logs -f --tail=100 web celery celery-beat
 
 # Inspecionar logs de PostgreSQL e Redis
 docker compose -f docker-compose.prod.yml --env-file .env.prod logs --tail=100 db redis
 
 # Filtrar um request especifico pelo X-Request-ID retornado ao cliente
-docker compose -f docker-compose.prod.yml --env-file .env.prod logs web celery | grep "request_id=<ID_DA_REQUISICAO>"
+docker compose -f docker-compose.prod.yml --env-file .env.prod logs web celery celery-beat | grep "request_id=<ID_DA_REQUISICAO>"
 ```
 
 ---
@@ -227,12 +229,12 @@ BACKUP_DIR=/mnt/storage-externo/fenix-backups RETENTION_DAYS=30 ./scripts/backup
 ### Restaurar backup (`scripts/restore_postgres.sh`)
 
 !!! warning "Operacao destrutiva"
-    O dump gerado contem `--clean --if-exists` e **sobrescreve** os objetos atuais do banco configurado em `POSTGRES_DB`. Pause `web` e `celery` antes de restaurar em producao para evitar escritas concorrentes ou conexoes abertas bloqueando drops.
+    O dump gerado contem `--clean --if-exists` e **sobrescreve** os objetos atuais do banco configurado em `POSTGRES_DB`. Pause `web`, `celery` e `celery-beat` antes de restaurar em producao para evitar escritas concorrentes ou conexoes abertas bloqueando drops.
 
-1. Pare temporariamente `web` e `celery` mantendo `db` em execucao:
+1. Pare temporariamente `web`, `celery` e `celery-beat` mantendo `db` em execucao:
 
 ```bash
-docker compose -f docker-compose.prod.yml --env-file .env.prod stop web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod stop web celery celery-beat
 ```
 
 2. Execute a restauracao informando o arquivo `.sql.gz` desejado (o script pede confirmacao interativa, a menos que `--yes` seja informado):
@@ -241,10 +243,10 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod stop web celery
 ./scripts/restore_postgres.sh ./backups/fenix_db_YYYYMMDD_HHMMSS.sql.gz
 ```
 
-3. Suba novamente `web` e `celery` e valide o healthcheck:
+3. Suba novamente `web`, `celery` e `celery-beat` e valide o healthcheck:
 
 ```bash
-docker compose -f docker-compose.prod.yml --env-file .env.prod start web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod start web celery celery-beat
 curl -fsS -H "Host: api.seudominio.com.br" -H "X-Forwarded-Proto: https" http://127.0.0.1:8000/api/v1/health/
 ```
 
@@ -280,7 +282,7 @@ git diff "${PREVIOUS_COMMIT}" HEAD -- .env.prod.example
 4. **Reconstrua a imagem de producao**:
 
 ```bash
-docker compose -f docker-compose.prod.yml --env-file .env.prod build web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod build web celery celery-beat
 ```
 
 5. **Verifique e aplique migracoes e estaticos**:
@@ -291,10 +293,10 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm web pyth
 docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm web python manage.py collectstatic --noinput
 ```
 
-6. **Recrie `web` e `celery` com a nova imagem** (preservando `db` e `redis`):
+6. **Recrie `web`, `celery` e `celery-beat` com a nova imagem** (preservando `db` e `redis`):
 
 ```bash
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps web celery celery-beat
 ```
 
 7. **Execute o checklist pos-deploy** (secao 10).
@@ -311,11 +313,12 @@ Quando for necessario apenas reiniciar processos (ex.: apos alteracao em `.env.p
 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
 ```
 
-- **Reiniciar apenas aplicacao e worker na ordem recomendada** (`web` e depois `celery`):
+- **Reiniciar apenas aplicacao, worker e agendador na ordem recomendada** (`web`, `celery` e depois `celery-beat`):
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.prod restart web
 docker compose -f docker-compose.prod.yml --env-file .env.prod restart celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod restart celery-beat
 docker compose -f docker-compose.prod.yml --env-file .env.prod ps
 ```
 
@@ -344,19 +347,19 @@ cd /opt/fenix-barbershop-api
 git checkout <COMMIT_OU_TAG_ANTERIOR>
 ```
 
-2. Reconstrua as imagens da versao anterior, atualize os estaticos e suba `web` e `celery`:
+2. Reconstrua as imagens da versao anterior, atualize os estaticos e suba `web`, `celery` e `celery-beat`:
 
 ```bash
-docker compose -f docker-compose.prod.yml --env-file .env.prod build web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod build web celery celery-beat
 docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm web python manage.py collectstatic --noinput
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps web celery celery-beat
 ```
 
 3. Confirme status `healthy` e logs limpos:
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.prod ps
-docker compose -f docker-compose.prod.yml --env-file .env.prod logs --tail=100 web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod logs --tail=100 web celery celery-beat
 ```
 
 ### Caso B — Com migracoes incompativeis (reversao de schema ou restauracao de backup)
@@ -365,12 +368,12 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod logs --tail=100 w
 2. **Opcao 2 — Restauracao completa do backup pre-deploy:** se a migracao nao for reversivel com seguranca e for aceitavel retornar ao estado exato anterior ao deploy:
 
 ```bash
-docker compose -f docker-compose.prod.yml --env-file .env.prod stop web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod stop web celery celery-beat
 ./scripts/restore_postgres.sh ./backups/fenix_db_<TIMESTAMP_PRE_DEPLOY>.sql.gz
 git checkout <COMMIT_OU_TAG_ANTERIOR>
-docker compose -f docker-compose.prod.yml --env-file .env.prod build web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod build web celery celery-beat
 docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm web python manage.py collectstatic --noinput
-docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps web celery
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps web celery celery-beat
 ```
 
 ---
@@ -380,11 +383,12 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --no-deps w
 Execute este checklist ao final do primeiro deploy, de cada atualizacao ou de qualquer rollback:
 
 - [ ] `.env.prod` presente apenas no servidor, com permissao `600`, `DEBUG=False` e sem credenciais de exemplo.
-- [ ] `docker compose -f docker-compose.prod.yml --env-file .env.prod ps` mostra `db`, `redis` e `web` como `healthy` e `celery` como `Up`.
+- [ ] `docker compose -f docker-compose.prod.yml --env-file .env.prod ps` mostra `db`, `redis` e `web` como `healthy`, e `celery` e `celery-beat` como `Up` (com exatamente 1 replica de `celery-beat`).
 - [ ] Nenhuma porta de `db` (`5432`) ou `redis` (`6379`) esta publicada no host (`PORTS` vazio para ambos) e `web` faz bind apenas em `127.0.0.1`.
 - [ ] `GET /api/v1/health/` retorna `HTTP 200` com `app`, `database` e `redis` em `"ok"` (tanto localmente via `127.0.0.1` quanto via HTTPS publico no proxy reverso).
 - [ ] Respostas HTTP retornam o cabecalho `X-Request-ID` e cabecalhos de seguranca (`Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`).
 - [ ] Arquivos estaticos do Django Admin (`/admin/login/`) carregam normalmente via WhiteNoise sem erro `404`/`500`.
 - [ ] `docker compose -f docker-compose.prod.yml --env-file .env.prod logs --tail=50 celery` confirma worker conectado ao Redis (`ready`) sem tracebacks.
+- [ ] `docker compose -f docker-compose.prod.yml --env-file .env.prod logs --tail=50 celery-beat` confirma o agendador ativo disparando `reconcile-stuck-payments` e `expire-unpaid-payments-and-appointments` sem tracebacks.
 - [ ] `docker compose -f docker-compose.prod.yml --env-file .env.prod logs --tail=50 web` nao apresenta `ImproperlyConfigured`, `DisallowedHost` ou erros `500`.
 - [ ] Um backup recente existe em `./backups/` (ou storage externo configurado) com tamanho maior que zero (`ls -lh backups/`).
