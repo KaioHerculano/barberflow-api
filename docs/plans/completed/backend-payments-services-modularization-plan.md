@@ -1,7 +1,7 @@
 # Plano Tecnico — Modularizacao de `payments/services` e Ordem de Locks (`fenix-barbershop-api`)
 
-> [!IMPORTANT]
-> **Escopo deste documento:** este plano e exclusivamente tecnico/documental para execucao futura no repositorio `fenix-barbershop-api`. Nenhuma alteracao de codigo foi feita nesta etapa.
+> [!NOTE]
+> **Status:** Concluido na branch `refactor/payments-services-package` (260 testes passando, 97% de cobertura total).
 
 ---
 
@@ -87,8 +87,8 @@ Executar em uma nova branch (`refactor/payments-services-package`) criada a part
 4. `docs(plans): mark payments services modularization plan completed` — atualizar checkboxes e mover o plano para `docs/plans/completed/`.
 
 ### Criterios Objetivos de Conclusao
-- [ ] `payments/services/` organizado em submodulos coesos (`common.py`, `charges.py`, `webhooks.py`, `reconciliation.py`, `expiration.py`, `__init__.py`).
-- [ ] Ordem de locks padronizada (`Appointment` -> `Payment`) eliminando risco de deadlock AB/BA.
-- [ ] `validate_appointment_payable` declarativa e duplicacoes de lease/`_mark_payment_failed` removidas.
-- [ ] Compatibilidade de `assertLogs("payments.services", ...)` e todos os `patch(...)` preservada.
-- [ ] Suite validada no Docker com `flake8`, `makemigrations --check`, `manage.py check`, OpenAPI e cobertura >= 90%.
+- [x] `payments/services/` organizado em submodulos coesos (`common.py`, `charges.py`, `webhooks.py`, `reconciliation.py`, `expiration.py`, `__init__.py`).
+- [x] Ordem de locks padronizada (`Appointment` -> `Payment`) eliminando risco de deadlock AB/BA.
+- [x] `validate_appointment_payable` declarativa e duplicacoes de lease/`_mark_payment_failed` removidas.
+- [x] Compatibilidade de `assertLogs("payments.services", ...)` e todos os `patch(...)` preservada.
+- [x] Suite validada no Docker com `flake8`, `makemigrations --check`, `manage.py check`, OpenAPI e cobertura >= 90%.
