@@ -45,6 +45,7 @@ nav:
       - Backlog:
           - Etapa 10 — Roadmap de Produto: plans/backlog/etapa-10-roadmap-de-produto.md
           - Pagamentos Assincronos (Reconciliacao e Expiracao): plans/backlog/backend-payments-async-tasks-plan.md
+          - Modularizacao de Payments Services: plans/backlog/backend-payments-services-modularization-plan.md
 
 plugins:
   - search
