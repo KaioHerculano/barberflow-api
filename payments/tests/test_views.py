@@ -199,7 +199,7 @@ class PaymentAPITests(APITestCase):
         self.client.force_authenticate(user=self.customer)
 
         with patch(
-            "payments.services.get_payment_gateway", return_value=failing_gateway
+            "payments.services.charges.get_payment_gateway", return_value=failing_gateway
         ):
             response = self.client.post(
                 reverse("payment-create"),
