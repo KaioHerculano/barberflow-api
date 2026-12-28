@@ -52,7 +52,7 @@ loyalty_redeem_schema = extend_schema(
         OpenApiExample(
             "Resgate",
             value={
-                "company_slug": "fenix-barbershop",
+                "company_slug": "barberflow-centro",
                 "points": 3,
                 "description": "Resgate de beneficio no balcao",
             },

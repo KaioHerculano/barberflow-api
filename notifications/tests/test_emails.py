@@ -15,7 +15,7 @@ class EmailBuilderTests(TestCase):
         message = emails.welcome_email(user)
 
         self.assertEqual(message["to"], user.email)
-        self.assertIn("Fenix", message["subject"])
+        self.assertIn("BarberFlow", message["subject"])
         self.assertIn(user.full_name, message["html"])
 
     def test_builds_password_reset_email_with_link(self):
@@ -41,4 +41,5 @@ class EmailBuilderTests(TestCase):
         message = emails.staff_invitation_email(invitation, token)
 
         self.assertIn(token, message["html"])
+        self.assertIn(invitation.company.name, message["html"])
         self.assertEqual(message["to"], invitation.email)

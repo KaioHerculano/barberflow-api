@@ -50,7 +50,7 @@ class AccountAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
 
     def test_owner_registration_rejects_duplicate_company_slug(self):
-        company = Company.objects.create(name="Fenix", slug="fenix")
+        company = Company.objects.create(name="BarberFlow", slug="barberflow")
         payload = self.fake.owner_payload()
         payload["company_slug"] = company.slug
         url = reverse("owner_registration")

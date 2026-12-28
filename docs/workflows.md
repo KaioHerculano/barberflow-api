@@ -8,9 +8,9 @@ POST /api/v1/accounts/register/owner/
 
 ```json
 {
-  "company_name": "Fenix BarberShop",
-  "company_slug": "fenix-barbershop",
-  "full_name": "Owner Fenix",
+  "company_name": "BarberFlow Centro",
+  "company_slug": "barberflow-centro",
+  "full_name": "Owner BarberFlow",
   "email": "owner@example.com",
   "password": "StrongPass123!"
 }
@@ -26,7 +26,7 @@ POST /api/v1/accounts/register/customer/
 
 ```json
 {
-  "full_name": "Cliente Fenix",
+  "full_name": "Cliente BarberFlow",
   "email": "cliente@example.com",
   "phone": "65999999999",
   "password": "StrongPass123!",
@@ -50,7 +50,7 @@ Authorization: Bearer owner-access-token
 ```json
 {
   "email": "barbeiro@example.com",
-  "full_name": "Barbeiro Fenix",
+  "full_name": "Barbeiro BarberFlow",
   "service_ids": ["00000000-0000-0000-0000-000000000000"]
 }
 ```
@@ -86,7 +86,7 @@ Usuario ainda inexistente pode aceitar informando dados de criacao:
 
 ```json
 {
-  "full_name": "Barbeiro Fenix",
+  "full_name": "Barbeiro BarberFlow",
   "password": "StrongPass123!",
   "password_confirmation": "StrongPass123!"
 }
@@ -224,7 +224,7 @@ Authorization: Bearer customer-access-token
 Com filtro por empresa:
 
 ```http
-GET /api/v1/loyalty/me/?company_slug=fenix-barbershop
+GET /api/v1/loyalty/me/?company_slug=barberflow-centro
 Authorization: Bearer customer-access-token
 ```
 
@@ -244,7 +244,7 @@ Authorization: Bearer customer-access-token
 
 ```json
 {
-  "company_slug": "fenix-barbershop",
+  "company_slug": "barberflow-centro",
   "points": 3,
   "description": "Resgate de beneficio no balcao"
 }

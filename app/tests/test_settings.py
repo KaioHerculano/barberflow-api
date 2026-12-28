@@ -31,10 +31,10 @@ def _valid_prod_env(**overrides: str) -> dict[str, str]:
     env = {
         "DEBUG": "False",
         "SECRET_KEY": STRONG_TEST_SECRET,
-        "ALLOWED_HOSTS": "api.fenixbarbershop.com,www.fenixbarbershop.com",
-        "CSRF_TRUSTED_ORIGINS": "https://api.fenixbarbershop.com",
-        "POSTGRES_DB": "fenix_prod",
-        "POSTGRES_USER": "fenix_user",
+        "ALLOWED_HOSTS": "api.barberflow.com,www.barberflow.com",
+        "CSRF_TRUSTED_ORIGINS": "https://api.barberflow.com",
+        "POSTGRES_DB": "barberflow_prod",
+        "POSTGRES_USER": "barberflow_user",
         "POSTGRES_PASSWORD": "strong-db-password",
         "POSTGRES_HOST": "postgres",
         "POSTGRES_PORT": "5432",
@@ -126,7 +126,7 @@ class ConfigValidatorsUnitTests(SimpleTestCase):
             require_https=False,
         )
         validate_csrf_trusted_origins(
-            ["https://api.fenixbarbershop.com"],
+            ["https://api.barberflow.com"],
             require_https=True,
         )
 
@@ -139,16 +139,16 @@ class ConfigValidatorsUnitTests(SimpleTestCase):
 
         with self.assertRaises(ImproperlyConfigured):
             validate_csrf_trusted_origins(
-                ["http://api.fenixbarbershop.com"],
+                ["http://api.barberflow.com"],
                 require_https=True,
             )
 
     def test_validate_allowed_hosts(self):
-        self.assertEqual(validate_allowed_hosts(["api.fenixbarbershop.com"]), [])
+        self.assertEqual(validate_allowed_hosts(["api.barberflow.com"]), [])
         self.assertEqual(len(validate_allowed_hosts([])), 1)
         self.assertIn("ALLOWED_HOSTS", validate_allowed_hosts([])[0])
         self.assertEqual(len(validate_allowed_hosts(["*"])), 1)
-        self.assertIn("*", validate_allowed_hosts(["api.fenixbarbershop.com", "*"])[0])
+        self.assertIn("*", validate_allowed_hosts(["api.barberflow.com", "*"])[0])
 
     def test_validate_database_settings(self):
         env = _valid_prod_env()
@@ -156,7 +156,7 @@ class ConfigValidatorsUnitTests(SimpleTestCase):
 
         missing_errors = validate_database_settings(
             {"PORT": 5432},
-            environ={"POSTGRES_DB": "fenix_prod", "POSTGRES_HOST": "postgres"},
+            environ={"POSTGRES_DB": "barberflow_prod", "POSTGRES_HOST": "postgres"},
         )
         self.assertEqual(len(missing_errors), 1)
         self.assertIn("POSTGRES_USER", missing_errors[0])
@@ -186,7 +186,7 @@ class ConfigValidatorsUnitTests(SimpleTestCase):
             validate_mercado_pago_settings(
                 access_token="mp-token",
                 webhook_secret="mp-secret",
-                webhook_base_url="https://api.fenixbarbershop.com",
+                webhook_base_url="https://api.barberflow.com",
             ),
             [],
         )
@@ -204,7 +204,7 @@ class ConfigValidatorsUnitTests(SimpleTestCase):
         http_webhook_errors = validate_mercado_pago_settings(
             access_token="mp-token",
             webhook_secret="mp-secret",
-            webhook_base_url="http://api.fenixbarbershop.com",
+            webhook_base_url="http://api.barberflow.com",
         )
         self.assertEqual(len(http_webhook_errors), 1)
         self.assertIn("HTTPS", http_webhook_errors[0])
@@ -217,7 +217,7 @@ class ConfigValidatorsUnitTests(SimpleTestCase):
             payment_gateway="mercado_pago",
             mercado_pago_access_token="",
             mercado_pago_webhook_secret="",
-            payment_webhook_base_url="http://api.fenixbarbershop.com",
+            payment_webhook_base_url="http://api.barberflow.com",
         )
         self.assertEqual(len(mp_errors), 3)
 
@@ -263,8 +263,8 @@ class ProductionSettingsValidationTests(SimpleTestCase):
             validate_production_settings(
                 debug=False,
                 secret_key=STRONG_TEST_SECRET,
-                allowed_hosts=["api.fenixbarbershop.com"],
-                csrf_trusted_origins=["http://api.fenixbarbershop.com"],
+                allowed_hosts=["api.barberflow.com"],
+                csrf_trusted_origins=["http://api.barberflow.com"],
                 database_config={"PORT": 5432},
                 redis_url="redis://redis:6379/0",
                 payment_gateway="internal",
@@ -276,8 +276,8 @@ class ProductionSettingsValidationTests(SimpleTestCase):
         validate_production_settings(
             debug=False,
             secret_key=STRONG_TEST_SECRET,
-            allowed_hosts=["api.fenixbarbershop.com"],
-            csrf_trusted_origins=["https://api.fenixbarbershop.com"],
+            allowed_hosts=["api.barberflow.com"],
+            csrf_trusted_origins=["https://api.barberflow.com"],
             database_config={"PORT": 5432},
             redis_url="redis://redis:6379/0",
             payment_gateway="internal",
@@ -293,7 +293,7 @@ class ProductionSettingsValidationTests(SimpleTestCase):
             validate_production_settings(
                 debug=False,
                 secret_key=weak_secret,
-                allowed_hosts=["api.fenixbarbershop.com"],
+                allowed_hosts=["api.barberflow.com"],
                 csrf_trusted_origins=[],
                 database_config={"PORT": 5432},
                 redis_url="redis://redis:6379/0",
@@ -307,7 +307,7 @@ class ProductionSettingsValidationTests(SimpleTestCase):
 
     def test_production_rejects_empty_or_wildcard_allowed_hosts(self):
         env = _valid_prod_env()
-        for invalid_hosts in ([], ["*"], ["api.fenixbarbershop.com", "*"]):
+        for invalid_hosts in ([], ["*"], ["api.barberflow.com", "*"]):
             with self.assertRaises(ImproperlyConfigured) as ctx:
                 validate_production_settings(
                     debug=False,
@@ -326,7 +326,7 @@ class ProductionSettingsValidationTests(SimpleTestCase):
             validate_production_settings(
                 debug=False,
                 secret_key=STRONG_TEST_SECRET,
-                allowed_hosts=["api.fenixbarbershop.com"],
+                allowed_hosts=["api.barberflow.com"],
                 csrf_trusted_origins=[],
                 database_config={"PORT": 0},
                 redis_url="",
@@ -346,14 +346,14 @@ class ProductionSettingsValidationTests(SimpleTestCase):
             validate_production_settings(
                 debug=False,
                 secret_key=STRONG_TEST_SECRET,
-                allowed_hosts=["api.fenixbarbershop.com"],
+                allowed_hosts=["api.barberflow.com"],
                 csrf_trusted_origins=[],
                 database_config={"PORT": 5432},
                 redis_url="redis://redis:6379/0",
                 payment_gateway="mercado_pago",
                 mercado_pago_access_token="",
                 mercado_pago_webhook_secret="",
-                payment_webhook_base_url="http://api.fenixbarbershop.com",
+                payment_webhook_base_url="http://api.barberflow.com",
                 environ=env,
             )
 
@@ -365,14 +365,14 @@ class ProductionSettingsValidationTests(SimpleTestCase):
         validate_production_settings(
             debug=False,
             secret_key=STRONG_TEST_SECRET,
-            allowed_hosts=["api.fenixbarbershop.com"],
+            allowed_hosts=["api.barberflow.com"],
             csrf_trusted_origins=[],
             database_config={"PORT": 5432},
             redis_url="redis://redis:6379/0",
             payment_gateway="mercado_pago",
             mercado_pago_access_token="mp-token",
             mercado_pago_webhook_secret="mp-secret",
-            payment_webhook_base_url="https://api.fenixbarbershop.com",
+            payment_webhook_base_url="https://api.barberflow.com",
             environ=env,
         )
 
@@ -391,9 +391,9 @@ class SettingsModuleHardeningTests(SimpleTestCase):
         self.assertFalse(mod.DEBUG)
         self.assertEqual(
             mod.ALLOWED_HOSTS,
-            ["api.fenixbarbershop.com", "www.fenixbarbershop.com"],
+            ["api.barberflow.com", "www.barberflow.com"],
         )
-        self.assertEqual(mod.CSRF_TRUSTED_ORIGINS, ["https://api.fenixbarbershop.com"])
+        self.assertEqual(mod.CSRF_TRUSTED_ORIGINS, ["https://api.barberflow.com"])
         self.assertTrue(mod.USE_X_FORWARDED_HOST)
         self.assertEqual(
             mod.SECURE_PROXY_SSL_HEADER, ("HTTP_X_FORWARDED_PROTO", "https")
@@ -412,8 +412,8 @@ class SettingsModuleHardeningTests(SimpleTestCase):
         self.assertEqual(mod.STATIC_ROOT, mod.BASE_DIR / "staticfiles")
         self.assertEqual(mod.MEDIA_URL, "/media/")
         self.assertEqual(mod.MEDIA_ROOT, mod.BASE_DIR / "media")
-        self.assertEqual(mod.DATABASES["default"]["NAME"], "fenix_prod")
-        self.assertEqual(mod.DATABASES["default"]["USER"], "fenix_user")
+        self.assertEqual(mod.DATABASES["default"]["NAME"], "barberflow_prod")
+        self.assertEqual(mod.DATABASES["default"]["USER"], "barberflow_user")
         self.assertEqual(mod.DATABASES["default"]["PASSWORD"], "strong-db-password")
         self.assertEqual(mod.DATABASES["default"]["HOST"], "postgres")
         self.assertEqual(mod.DATABASES["default"]["PORT"], 5432)

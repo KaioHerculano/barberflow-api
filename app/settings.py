@@ -305,8 +305,8 @@ if not DEBUG:
     ]
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Fênix BarberShop API",
-    "DESCRIPTION": "API do sistema de gestão da Fênix BarberShop.",
+    "TITLE": "BarberFlow API",
+    "DESCRIPTION": "API do sistema de gestão para barbearias BarberFlow.",
     "VERSION": "0.2.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "TAGS": [

@@ -2,7 +2,7 @@
 
 ## Objetivo da fase
 
-Definir a visao de evolucao da **Fenix BarberShop** como produto, organizando melhorias futuras, novas funcionalidades e possibilidades de escala.
+Definir a visao de evolucao do **BarberFlow** como produto, organizando melhorias futuras, novas funcionalidades e possibilidades de escala.
 
 Essa fase nao e sobre implementar tudo agora, mas sim:
 

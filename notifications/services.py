@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 def resend_payload(message):
     return {
         "from": os.getenv(
-            "RESEND_FROM_EMAIL", "Fenix BarberShop <onboarding@resend.dev>"
+            "RESEND_FROM_EMAIL", "BarberFlow <onboarding@resend.dev>"
         ),
         "to": [message["to"]],
         "subject": message["subject"],

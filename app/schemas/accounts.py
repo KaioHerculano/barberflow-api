@@ -73,9 +73,9 @@ owner_registration_schema = extend_schema(
         OpenApiExample(
             "Owner",
             value={
-                "company_name": "Fenix BarberShop",
-                "company_slug": "fenix-barbershop",
-                "full_name": "Owner Fenix",
+                "company_name": "BarberFlow Centro",
+                "company_slug": "barberflow-centro",
+                "full_name": "Owner BarberFlow",
                 "email": "owner@example.com",
                 "password": "StrongPass123!",
             },
@@ -98,7 +98,7 @@ customer_registration_schema = extend_schema(
         OpenApiExample(
             "Cliente",
             value={
-                "full_name": "Cliente Fenix",
+                "full_name": "Cliente BarberFlow",
                 "email": "cliente@example.com",
                 "phone": "65999999999",
                 "password": "StrongPass123!",

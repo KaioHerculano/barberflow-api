@@ -1,6 +1,6 @@
 # Deploy manual em servidor de producao
 
-Este runbook descreve o procedimento operacional completo para publicar, operar, atualizar, fazer backup e executar rollback manual da **Fenix BarberShop API** em um servidor Ubuntu de producao (como instancias em AWS, Oracle Cloud ou ambiente equivalente) usando Docker Compose e Gunicorn.
+Este runbook descreve o procedimento operacional completo para publicar, operar, atualizar, fazer backup e executar rollback manual da **BarberFlow API** em um servidor Ubuntu de producao (como instancias em AWS, Oracle Cloud ou ambiente equivalente) usando Docker Compose e Gunicorn.
 
 !!! note "Escopo atual de entrega"
     O deploy desta fase e **100% manual e controlado no servidor**. Pipelines de CD automatizado, push automatico de imagem para registry e rollback automatizado nao fazem parte do escopo atual.
@@ -35,8 +35,8 @@ No servidor de producao, o arquivo `.env.prod` guarda todas as configuracoes e s
 1. Clone o repositorio no diretorio operacional do servidor e posicione na `main` (ou tag de release desejada):
 
 ```bash
-git clone <URL_DO_REPOSITORIO> /opt/fenix-barbershop-api
-cd /opt/fenix-barbershop-api
+git clone <URL_DO_REPOSITORIO> /opt/barberflow-api
+cd /opt/barberflow-api
 git checkout main
 ```
 
@@ -106,7 +106,7 @@ Configure seu proxy reverso (Nginx, Caddy ou Cloudflare Tunnel) para encaminhar 
 
 ## 4. Primeiro deploy passo a passo
 
-Execute todos os comandos a partir da raiz do repositorio no servidor (`/opt/fenix-barbershop-api`):
+Execute todos os comandos a partir da raiz do repositorio no servidor (`/opt/barberflow-api`):
 
 ### 4.1. Validar configuracao do Compose
 
@@ -211,7 +211,7 @@ O repositorio fornece dois scripts em `scripts/` que operam sobre `docker-compos
 
 ### Executar backup (`scripts/backup_postgres.sh`)
 
-Gera um dump compactado (`.sql.gz`) com `pg_dump --clean --if-exists` fora do container (padrao em `./backups/fenix_db_YYYYMMDD_HHMMSS.sql.gz`) e remove arquivos locais com mais de `RETENTION_DAYS` (padrao `7` dias):
+Gera um dump compactado (`.sql.gz`) com `pg_dump --clean --if-exists` fora do container (padrao em `./backups/barberflow_db_YYYYMMDD_HHMMSS.sql.gz`) e remove arquivos locais com mais de `RETENTION_DAYS` (padrao `7` dias):
 
 ```bash
 ./scripts/backup_postgres.sh
@@ -220,7 +220,7 @@ Gera um dump compactado (`.sql.gz`) com `pg_dump --clean --if-exists` fora do co
 Voce pode sobrescrever variaveis opcionais na chamada (por exemplo, para gravar em um disco externo montado no servidor):
 
 ```bash
-BACKUP_DIR=/mnt/storage-externo/fenix-backups RETENTION_DAYS=30 ./scripts/backup_postgres.sh
+BACKUP_DIR=/mnt/storage-externo/barberflow-backups RETENTION_DAYS=30 ./scripts/backup_postgres.sh
 ```
 
 !!! tip "Agendamento no servidor de producao"
@@ -240,7 +240,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod stop web celery c
 2. Execute a restauracao informando o arquivo `.sql.gz` desejado (o script pede confirmacao interativa, a menos que `--yes` seja informado):
 
 ```bash
-./scripts/restore_postgres.sh ./backups/fenix_db_YYYYMMDD_HHMMSS.sql.gz
+./scripts/restore_postgres.sh ./backups/barberflow_db_YYYYMMDD_HHMMSS.sql.gz
 ```
 
 3. Suba novamente `web`, `celery` e `celery-beat` e valide o healthcheck:
@@ -259,7 +259,7 @@ Sempre atualize o servidor a partir de codigo revisado e aprovado no CI da `main
 1. **Registre o commit atual** (para referencia rapida em caso de rollback) e **gere um backup do PostgreSQL antes de qualquer mudanca**:
 
 ```bash
-cd /opt/fenix-barbershop-api
+cd /opt/barberflow-api
 PREVIOUS_COMMIT="$(git rev-parse HEAD)"
 echo "Commit anterior: ${PREVIOUS_COMMIT}"
 ./scripts/backup_postgres.sh
@@ -343,7 +343,7 @@ Quando a release nao introduziu migracoes destrutivas ou o schema atual permanec
 1. Volte o codigo para o commit ou tag estavel anterior:
 
 ```bash
-cd /opt/fenix-barbershop-api
+cd /opt/barberflow-api
 git checkout <COMMIT_OU_TAG_ANTERIOR>
 ```
 
@@ -369,7 +369,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod logs --tail=100 w
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.prod stop web celery celery-beat
-./scripts/restore_postgres.sh ./backups/fenix_db_<TIMESTAMP_PRE_DEPLOY>.sql.gz
+./scripts/restore_postgres.sh ./backups/barberflow_db_<TIMESTAMP_PRE_DEPLOY>.sql.gz
 git checkout <COMMIT_OU_TAG_ANTERIOR>
 docker compose -f docker-compose.prod.yml --env-file .env.prod build web celery celery-beat
 docker compose -f docker-compose.prod.yml --env-file .env.prod run --rm web python manage.py collectstatic --noinput

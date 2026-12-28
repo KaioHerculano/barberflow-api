@@ -1,6 +1,6 @@
-# Fenix BarberShop API
+# BarberFlow API
 
-Backend da Fenix BarberShop, uma API em Django REST Framework para gestao de barbearias, catalogo publico, barbeiros, agenda, convites, pagamentos e notificacoes transacionais.
+Backend do **BarberFlow**, uma API em Django REST Framework para gestao de barbearias, catalogo publico, barbeiros, agenda, convites, pagamentos e notificacoes transacionais.
 
 O projeto esta em desenvolvimento. A documentacao descreve o estado atual da API, sem incluir funcionalidades planejadas como se ja estivessem prontas.
 
