@@ -1,5 +1,5 @@
-site_name: Fenix BarberShop API
-site_description: Documentacao tecnica da API da Fenix BarberShop.
+site_name: BarberFlow API
+site_description: Documentacao tecnica da API BarberFlow.
 site_author: Kaio Herculano
 
 theme:

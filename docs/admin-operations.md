@@ -1,6 +1,6 @@
 # Painel administrativo e operacao
 
-A operacao interna inicial da Fenix BarberShop acontece pelo Django Admin em `/admin/`.
+A operacao interna inicial do BarberFlow acontece pelo Django Admin em `/admin/`.
 
 Essa camada foi pensada para permitir que a equipe acompanhe e gerencie o sistema sem depender de acesso direto ao banco de dados.
 

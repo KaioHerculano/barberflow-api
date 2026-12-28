@@ -1,7 +1,7 @@
-# 🏛️ Fênix BarberShop - Especificação Arquitetural & Requisitos
+# 🏛️ BarberFlow - Especificação Arquitetural & Requisitos
 
 ## 🎯 1. Visão Geral
-O Fênix BarberShop é uma plataforma SaaS de gestão para barbearias, permitindo o gerenciamento completo de clientes, profissionais, serviços, agendamentos, pagamentos e fidelidade.
+O BarberFlow é uma plataforma SaaS de gestão para barbearias, permitindo o gerenciamento completo de clientes, profissionais, serviços, agendamentos, pagamentos e fidelidade.
 
 ---
 

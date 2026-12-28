@@ -1,6 +1,6 @@
-# Fenix BarberShop API
+# BarberFlow API
 
-A Fenix BarberShop API e o backend do ecossistema de barbearias da Fenix. A aplicacao esta em desenvolvimento e esta documentacao descreve somente o que existe hoje no codigo.
+A BarberFlow API e o backend da plataforma multiempresa BarberFlow para gestao de barbearias. A aplicacao esta em desenvolvimento e esta documentacao descreve somente o que existe hoje no codigo.
 
 ## O que a API ja cobre
 

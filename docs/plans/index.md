@@ -1,6 +1,6 @@
 # Planos de Implementacao
 
-Esta secao centraliza o acompanhamento das fases de desenvolvimento da **Fenix BarberShop API**, separadas por status de execucao.
+Esta secao centraliza o acompanhamento das fases de desenvolvimento da **BarberFlow API**, separadas por status de execucao.
 
 ## Como esta organizado
 

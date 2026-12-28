@@ -68,7 +68,7 @@ curl -fsS -H "Host: api.seudominio.com.br" -H "X-Forwarded-Proto: https" http://
 
 ```bash
 ./scripts/backup_postgres.sh
-./scripts/restore_postgres.sh ./backups/fenix_db_YYYYMMDD_HHMMSS.sql.gz
+./scripts/restore_postgres.sh ./backups/barberflow_db_YYYYMMDD_HHMMSS.sql.gz
 ```
 
 Para o procedimento operacional completo em servidor Ubuntu (como ambientes em AWS, Oracle Cloud ou equivalente) — incluindo pre-requisitos, permissoes de `.env.prod`, proxy reverso/HTTPS, rotacao de logs, atualizacao controlada, reinicio, rollback manual e checklist pos-deploy — consulte o runbook [Deploy manual em servidor de producao](production-deploy.md).
