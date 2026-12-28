@@ -19,13 +19,13 @@ POSTGRES_USER="${POSTGRES_USER:-postgres}"
 mkdir -p "$BACKUP_DIR"
 
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
-BACKUP_FILE="${BACKUP_DIR}/fenix_db_${TIMESTAMP}.sql.gz"
+BACKUP_FILE="${BACKUP_DIR}/barberflow_db_${TIMESTAMP}.sql.gz"
 
 echo "Gerando backup do banco '${POSTGRES_DB}' em '${BACKUP_FILE}'..."
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T db \
   pg_dump -U "$POSTGRES_USER" --clean --if-exists "$POSTGRES_DB" | gzip > "$BACKUP_FILE"
 
 echo "Removendo backups com mais de ${RETENTION_DAYS} dias em '${BACKUP_DIR}'..."
-find "$BACKUP_DIR" -type f -name "fenix_db_*.sql.gz" -mtime "+${RETENTION_DAYS}" -delete
+find "$BACKUP_DIR" -type f -name "barberflow_db_*.sql.gz" -mtime "+${RETENTION_DAYS}" -delete
 
 echo "Backup concluido: ${BACKUP_FILE}"

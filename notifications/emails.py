@@ -12,9 +12,9 @@ def welcome_email(user):
     context = {"name": user.full_name}
     return {
         "to": user.email,
-        "subject": "Bem-vindo ao Fenix BarberShop",
+        "subject": "Bem-vindo ao BarberFlow",
         "html": render_to_string("notifications/welcome.html", context),
-        "text": f"Ola, {user.full_name}. Sua conta no Fenix BarberShop foi criada.",
+        "text": f"Ola, {user.full_name}. Sua conta no BarberFlow foi criada.",
     }
 
 
