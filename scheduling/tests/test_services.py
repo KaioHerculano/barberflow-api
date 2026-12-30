@@ -334,7 +334,7 @@ class AppointmentServiceTests(TestCase):
             status=Appointment.Status.CANCELLED,
         )
 
-        with self.assertRaises(ConflictError):
+        with self.assertRaises(ValidationError):
             reschedule_appointment(
                 appointment,
                 {
@@ -353,7 +353,7 @@ class AppointmentServiceTests(TestCase):
             status=Appointment.Status.COMPLETED,
         )
 
-        with self.assertRaises(ConflictError):
+        with self.assertRaises(ValidationError):
             reschedule_appointment(
                 appointment,
                 {
