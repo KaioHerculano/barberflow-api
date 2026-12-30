@@ -1,7 +1,7 @@
 # Plano Tecnico — Higiene de Validacoes, Respostas de Erro e Contrato OpenAPI (`barberflow-api`)
 
-> [!IMPORTANT]
-> **Escopo deste documento:** este plano e exclusivamente tecnico/documental para execucao futura no repositorio `barberflow-api`. Nenhuma alteracao de codigo foi feita nesta etapa.
+> [!NOTE]
+> **Status:** Concluido na branch `fix/api-validation-and-error-hygiene` (273 testes passando, 97% de cobertura total).
 
 ---
 
@@ -88,8 +88,8 @@ Executar em uma nova branch `fix/api-validation-and-error-hygiene` criada a part
 4. `docs(plans): mark API validation and error hygiene plan completed`
 
 ### Criterios Objetivos de Conclusao
-- [ ] Reagendamento para o mesmo dia e horario rejeitado com `400`, mantendo `exclude_appointment_id` limpo e `409` em conflitos com terceiros.
-- [ ] Rotas `/api/` invalidas ou com IDs nao-UUID retornam JSON padronizado (`404`) em vez de HTML.
-- [ ] Parametros OpenAPI de ID documentados com `format: uuid`.
-- [ ] Views de `accounts` usando `raise_exception=True` com envelope de erro padronizado.
-- [ ] Suite validada no Docker com `flake8`, `makemigrations --check`, `manage.py check`, OpenAPI e cobertura >= 90%.
+- [x] Reagendamento para o mesmo dia e horario rejeitado com `400`, mantendo `exclude_appointment_id` limpo e `409` em conflitos com terceiros.
+- [x] Rotas `/api/` invalidas ou com IDs nao-UUID retornam JSON padronizado (`404`) em vez de HTML.
+- [x] Parametros OpenAPI de ID documentados com `format: uuid`.
+- [x] Views de `accounts` usando `raise_exception=True` com envelope de erro padronizado.
+- [x] Suite validada no Docker com `flake8`, `makemigrations --check`, `manage.py check`, OpenAPI e cobertura >= 90%.
