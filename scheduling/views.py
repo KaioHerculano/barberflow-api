@@ -15,7 +15,6 @@ from app.schemas.scheduling import (
     appointment_reschedule_schema,
     availability_schema,
 )
-from company.models import Company
 from scheduling.models import Appointment, WorkingHour
 from scheduling.selectors import (
     get_active_barber,
@@ -44,11 +43,7 @@ class WorkingHourListView(ListAPIView):
     authentication_classes = []
 
     def get_company(self):
-        return get_object_or_404(
-            Company,
-            slug=self.kwargs["company_slug"],
-            is_active=True,
-        )
+        return get_active_company(self.kwargs["company_slug"])
 
     def get_queryset(self):
         return WorkingHour.objects.filter(
@@ -131,7 +126,7 @@ class AppointmentDetailView(RetrieveAPIView):
         return super().get(request, *args, **kwargs)
 
 
-class AppointmentCancelView(APIView):
+class CustomerAppointmentBaseView(APIView):
     serializer_class = AppointmentSerializer
     permission_classes = [IsAuthenticated]
 
@@ -144,6 +139,8 @@ class AppointmentCancelView(APIView):
             customer=self.request.user,
         )
 
+
+class AppointmentCancelView(CustomerAppointmentBaseView):
     @appointment_cancel_schema
     def patch(self, request, company_slug, appointment_id):
         appointment = cancel_appointment(
@@ -153,7 +150,7 @@ class AppointmentCancelView(APIView):
         return Response(serializer.data)
 
 
-class AppointmentRescheduleView(AppointmentCancelView):
+class AppointmentRescheduleView(CustomerAppointmentBaseView):
     @appointment_reschedule_schema
     def patch(self, request, company_slug, appointment_id):
         serializer = AppointmentRescheduleSerializer(data=request.data)

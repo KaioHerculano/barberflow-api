@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 
 from app.schemas.errors import error_response
@@ -17,7 +19,7 @@ service_id_parameter = OpenApiParameter(
     name="service_id",
     description="Identificador do serviço.",
     required=True,
-    type=str,
+    type=UUID,
     location=OpenApiParameter.PATH,
 )
 
@@ -25,7 +27,7 @@ barber_id_parameter = OpenApiParameter(
     name="barber_id",
     description="Identificador do barbeiro.",
     required=True,
-    type=str,
+    type=UUID,
     location=OpenApiParameter.PATH,
 )
 

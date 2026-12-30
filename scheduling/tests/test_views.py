@@ -417,3 +417,38 @@ class AppointmentAPITests(APITestCase):
         self.assertIn("200", me_path["get"]["responses"])
         self.assertIn("requestBody", me_path["patch"])
         self.assertIn("400", me_path["patch"]["responses"])
+
+        uuid_checks = [
+            (
+                "/api/v1/companies/{company_slug}/appointments/{appointment_id}/",
+                "get",
+                {"appointment_id"},
+            ),
+            (
+                "/api/v1/companies/{company_slug}/scheduling/availability/",
+                "get",
+                {"barber_id", "service_id"},
+            ),
+            (
+                "/api/v1/companies/{company_slug}/services/{service_id}/",
+                "get",
+                {"service_id"},
+            ),
+            (
+                "/api/v1/companies/{company_slug}/barbers/{barber_id}/",
+                "get",
+                {"barber_id"},
+            ),
+            (
+                "/api/v1/payments/{payment_id}/",
+                "get",
+                {"payment_id"},
+            ),
+        ]
+        for path, method, expected_uuid_params in uuid_checks:
+            params = {
+                p["name"]: p["schema"].get("format")
+                for p in paths[path][method]["parameters"]
+            }
+            for param_name in expected_uuid_params:
+                self.assertEqual(params[param_name], "uuid", f"{path} {param_name}")
