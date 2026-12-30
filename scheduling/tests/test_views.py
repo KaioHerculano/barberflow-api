@@ -278,3 +278,78 @@ class AppointmentAPITests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_list_appointments_returns_not_found_for_unknown_or_inactive_company(self):
+        self.client.force_authenticate(user=self.customer)
+        unknown_url = reverse(
+            "company-appointment-list-create",
+            kwargs={"company_slug": "empresa-inexistente"},
+        )
+        inactive_company = self.fake.company(is_active=False)
+        inactive_url = reverse(
+            "company-appointment-list-create",
+            kwargs={"company_slug": inactive_company.slug},
+        )
+
+        self.assertEqual(
+            self.client.get(unknown_url).status_code, status.HTTP_404_NOT_FOUND
+        )
+        self.assertEqual(
+            self.client.get(inactive_url).status_code, status.HTTP_404_NOT_FOUND
+        )
+
+    def test_create_appointment_returns_conflict_when_slot_is_occupied(self):
+        self.fake.appointment(
+            self.company,
+            self.other_customer,
+            self.barber,
+            self.service,
+            self.appointment_date,
+            start_time=time(9, 0),
+        )
+        self.client.force_authenticate(user=self.customer)
+
+        response = self.client.post(
+            self.appointments_url(),
+            {
+                "service_id": str(self.service.id),
+                "barber_id": str(self.barber.id),
+                "appointment_date": self.appointment_date.isoformat(),
+                "start_time": "09:00",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(response.data["error"]["code"], "conflict")
+
+    def test_reschedule_appointment_returns_conflict_when_slot_is_occupied(self):
+        appointment = self.fake.appointment(
+            self.company,
+            self.customer,
+            self.barber,
+            self.service,
+            self.appointment_date,
+            start_time=time(9, 0),
+        )
+        self.fake.appointment(
+            self.company,
+            self.other_customer,
+            self.barber,
+            self.service,
+            self.appointment_date,
+            start_time=time(10, 0),
+        )
+        self.client.force_authenticate(user=self.customer)
+
+        response = self.client.patch(
+            self.reschedule_url(appointment),
+            {
+                "appointment_date": self.appointment_date.isoformat(),
+                "start_time": "10:00",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(response.data["error"]["code"], "conflict")

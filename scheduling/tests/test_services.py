@@ -5,6 +5,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from app.exceptions import ConflictError
 from payments.models import Payment
 from scheduling.models import Appointment
 from scheduling.services import (
@@ -133,7 +134,7 @@ class AppointmentServiceTests(TestCase):
             start_time=time(9, 0),
         )
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ConflictError):
             create_appointment(
                 self.company.slug,
                 self.customer,
@@ -157,7 +158,7 @@ class AppointmentServiceTests(TestCase):
             start_time=time(9, 30),
         )
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ConflictError):
             create_appointment(
                 self.company.slug,
                 self.customer,
@@ -181,7 +182,7 @@ class AppointmentServiceTests(TestCase):
             start_time=time(9, 0),
         )
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ConflictError):
             create_appointment(
                 self.company.slug,
                 self.customer,
@@ -333,7 +334,7 @@ class AppointmentServiceTests(TestCase):
             status=Appointment.Status.CANCELLED,
         )
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ConflictError):
             reschedule_appointment(
                 appointment,
                 {
@@ -352,7 +353,7 @@ class AppointmentServiceTests(TestCase):
             status=Appointment.Status.COMPLETED,
         )
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ConflictError):
             reschedule_appointment(
                 appointment,
                 {
@@ -379,7 +380,7 @@ class AppointmentServiceTests(TestCase):
             start_time=time(10, 0),
         )
 
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ConflictError):
             reschedule_appointment(
                 appointment,
                 {

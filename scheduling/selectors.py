@@ -6,6 +6,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from accounts.models import User
+from app.exceptions import ConflictError
 from barbers.models import BarberService
 from company.models import Company, CompanyEmployee
 from scheduling.models import Appointment, WorkingHour
@@ -142,9 +143,7 @@ def validate_available_slot(company, barber, service, appointment_date, start_ti
             start_time,
             end_time,
         )
-        raise ValidationError(
-            {"start_time": "Horário indisponível para este barbeiro."}
-        )
+        raise ConflictError("Horário indisponível para este barbeiro.")
 
     return end_time
 

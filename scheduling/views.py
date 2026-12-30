@@ -84,10 +84,10 @@ class AppointmentListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self, company_slug):
+        company = get_active_company(company_slug)
         return (
             Appointment.objects.filter(
-                company__slug=company_slug,
-                company__is_active=True,
+                company=company,
                 customer=self.request.user,
             )
             .select_related("company", "service", "barber__user")

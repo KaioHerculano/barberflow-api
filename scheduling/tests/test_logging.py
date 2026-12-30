@@ -2,8 +2,8 @@ from datetime import time
 from unittest.mock import patch
 
 from django.test import TestCase
-from rest_framework.exceptions import ValidationError
 
+from app.exceptions import ConflictError
 from scheduling.models import Appointment
 from scheduling.services import (
     cancel_appointment,
@@ -41,7 +41,7 @@ class SchedulingLoggingTests(TestCase):
         )
 
         with self.assertLogs("scheduling.selectors", level="WARNING") as logs:
-            with self.assertRaises(ValidationError):
+            with self.assertRaises(ConflictError):
                 create_appointment(
                     self.company.slug,
                     self.customer,
