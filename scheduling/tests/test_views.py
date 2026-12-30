@@ -353,3 +353,44 @@ class AppointmentAPITests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
         self.assertEqual(response.data["error"]["code"], "conflict")
+
+    def test_openapi_schema_separates_appointments_and_me_operations(self):
+        response = self.client.get(reverse("schema"), {"format": "json"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        paths = response.data["paths"]
+
+        appointments_path = paths["/api/v1/companies/{company_slug}/appointments/"]
+        get_op = appointments_path["get"]
+        self.assertNotIn("requestBody", get_op)
+        self.assertIn("200", get_op["responses"])
+        self.assertIn("401", get_op["responses"])
+        self.assertIn("404", get_op["responses"])
+        self.assertNotIn("201", get_op["responses"])
+        get_schema = get_op["responses"]["200"]["content"]["application/json"]["schema"]
+        self.assertEqual(get_schema["type"], "array")
+
+        post_op = appointments_path["post"]
+        self.assertIn("requestBody", post_op)
+        self.assertIn("201", post_op["responses"])
+        self.assertIn("400", post_op["responses"])
+        self.assertIn("401", post_op["responses"])
+        self.assertIn("404", post_op["responses"])
+        self.assertIn("409", post_op["responses"])
+        self.assertNotIn("200", post_op["responses"])
+        post_schema = post_op["responses"]["201"]["content"]["application/json"][
+            "schema"
+        ]
+        self.assertTrue(post_schema["$ref"].endswith("/Appointment"))
+
+        reschedule_op = paths[
+            "/api/v1/companies/{company_slug}/appointments/{appointment_id}/reschedule/"
+        ]["patch"]
+        self.assertIn("409", reschedule_op["responses"])
+
+        me_path = paths["/api/v1/accounts/me/"]
+        self.assertNotIn("requestBody", me_path["get"])
+        self.assertNotIn("400", me_path["get"]["responses"])
+        self.assertIn("200", me_path["get"]["responses"])
+        self.assertIn("requestBody", me_path["patch"])
+        self.assertIn("400", me_path["patch"]["responses"])

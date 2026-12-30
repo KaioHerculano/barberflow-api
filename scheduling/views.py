@@ -9,8 +9,9 @@ from app.schemas.catalog import working_hour_list_schema
 from app.schemas.scheduling import (
     appointment_cancel_schema,
     appointment_complete_schema,
-    appointment_create_list_schema,
+    appointment_create_schema,
     appointment_detail_schema,
+    appointment_list_schema,
     appointment_reschedule_schema,
     availability_schema,
 )
@@ -94,13 +95,13 @@ class AppointmentListCreateView(APIView):
             .order_by("-appointment_date", "-start_time")
         )
 
-    @appointment_create_list_schema
+    @appointment_list_schema
     def get(self, request, company_slug):
         appointments = self.get_queryset(company_slug)
         serializer = AppointmentSerializer(appointments, many=True)
         return Response(serializer.data)
 
-    @appointment_create_list_schema
+    @appointment_create_schema
     def post(self, request, company_slug):
         serializer = AppointmentCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

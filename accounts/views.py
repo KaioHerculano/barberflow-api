@@ -20,7 +20,8 @@ from app.schemas.accounts import (
     password_reset_request_schema,
     token_obtain_pair_schema,
     token_refresh_schema,
-    user_me_schema,
+    user_me_retrieve_schema,
+    user_me_update_schema,
 )
 
 
@@ -74,12 +75,12 @@ class CustomerRegistrationView(APIView):
 class UserMeView(APIView):
     permission_classes = [IsAuthenticated]
 
-    @user_me_schema
+    @user_me_retrieve_schema
     def get(self, request):
         serializer = UserMeSerializer(request.user)
         return Response(serializer.data)
 
-    @user_me_schema
+    @user_me_update_schema
     def patch(self, request):
         serializer = UserMeUpdateSerializer(
             request.user, data=request.data, partial=True

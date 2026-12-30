@@ -109,11 +109,20 @@ customer_registration_schema = extend_schema(
     ],
 )
 
-user_me_schema = extend_schema(
+user_me_retrieve_schema = extend_schema(
     tags=["Cadastro"],
-    summary="Perfil do usuario autenticado",
-    description="Retorna ou atualiza dados basicos do usuario autenticado.",
-    methods=["GET", "PATCH"],
+    summary="Obter perfil do usuario autenticado",
+    description="Retorna os dados basicos do usuario autenticado.",
+    responses={
+        200: UserMeSerializer,
+        401: error_response("Usuario nao autenticado."),
+    },
+)
+
+user_me_update_schema = extend_schema(
+    tags=["Cadastro"],
+    summary="Atualizar perfil do usuario autenticado",
+    description="Atualiza os dados basicos do usuario autenticado.",
     request=UserMeUpdateSerializer,
     responses={
         200: UserMeSerializer,
