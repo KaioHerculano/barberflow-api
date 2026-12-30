@@ -388,3 +388,43 @@ class AppointmentServiceTests(TestCase):
                     "start_time": time(10, 0),
                 },
             )
+
+    def test_rejects_reschedule_to_exact_same_slot(self):
+        appointment = self.fake.appointment(
+            self.company,
+            self.customer,
+            self.barber,
+            self.service,
+            self.appointment_date,
+            start_time=time(9, 0),
+        )
+
+        with self.assertRaises(ValidationError):
+            reschedule_appointment(
+                appointment,
+                {
+                    "appointment_date": self.appointment_date,
+                    "start_time": time(9, 0),
+                },
+            )
+
+    def test_allows_reschedule_with_partial_self_overlap(self):
+        appointment = self.fake.appointment(
+            self.company,
+            self.customer,
+            self.barber,
+            self.service,
+            self.appointment_date,
+            start_time=time(9, 0),
+        )
+
+        updated = reschedule_appointment(
+            appointment,
+            {
+                "appointment_date": self.appointment_date,
+                "start_time": time(9, 15),
+            },
+        )
+
+        self.assertEqual(updated.start_time, time(9, 15))
+        self.assertEqual(updated.end_time, time(9, 45))

@@ -354,6 +354,29 @@ class AppointmentAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
         self.assertEqual(response.data["error"]["code"], "conflict")
 
+    def test_reschedule_appointment_rejects_identical_slot(self):
+        appointment = self.fake.appointment(
+            self.company,
+            self.customer,
+            self.barber,
+            self.service,
+            self.appointment_date,
+            start_time=time(9, 0),
+        )
+        self.client.force_authenticate(user=self.customer)
+
+        response = self.client.patch(
+            self.reschedule_url(appointment),
+            {
+                "appointment_date": self.appointment_date.isoformat(),
+                "start_time": "09:00",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["error"]["code"], "validation_error")
+
     def test_openapi_schema_separates_appointments_and_me_operations(self):
         response = self.client.get(reverse("schema"), {"format": "json"})
 

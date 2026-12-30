@@ -76,15 +76,25 @@ def is_past_slot(appointment_date, start_time):
     return combine_local(appointment_date, start_time) <= timezone.localtime()
 
 
-def appointment_conflicts(company, barber, appointment_date, start_time, end_time):
-    return Appointment.objects.filter(
+def appointment_conflicts(
+    company,
+    barber,
+    appointment_date,
+    start_time,
+    end_time,
+    exclude_appointment_id=None,
+):
+    queryset = Appointment.objects.filter(
         company=company,
         barber=barber,
         appointment_date=appointment_date,
         status__in=Appointment.BLOCKING_STATUSES,
         start_time__lt=end_time,
         end_time__gt=start_time,
-    ).exists()
+    )
+    if exclude_appointment_id is not None:
+        queryset = queryset.exclude(id=exclude_appointment_id)
+    return queryset.exists()
 
 
 def slot_fits_working_hours(company, appointment_date, start_time, end_time):
@@ -98,7 +108,14 @@ def slot_fits_working_hours(company, appointment_date, start_time, end_time):
     )
 
 
-def validate_available_slot(company, barber, service, appointment_date, start_time):
+def validate_available_slot(
+    company,
+    barber,
+    service,
+    appointment_date,
+    start_time,
+    exclude_appointment_id=None,
+):
     validate_barber_service(company, barber, service)
     if is_past_slot(appointment_date, start_time):
         logger.warning(
@@ -132,7 +149,14 @@ def validate_available_slot(company, barber, service, appointment_date, start_ti
         )
         raise ValidationError({"start_time": "Horário fora do funcionamento."})
 
-    if appointment_conflicts(company, barber, appointment_date, start_time, end_time):
+    if appointment_conflicts(
+        company,
+        barber,
+        appointment_date,
+        start_time,
+        end_time,
+        exclude_appointment_id=exclude_appointment_id,
+    ):
         logger.warning(
             "Scheduling conflict detected: company_slug=%s barber_id=%s "
             "service_id=%s date=%s start_time=%s end_time=%s",
