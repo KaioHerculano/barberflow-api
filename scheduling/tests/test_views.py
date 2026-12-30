@@ -278,3 +278,119 @@ class AppointmentAPITests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_list_appointments_returns_not_found_for_unknown_or_inactive_company(self):
+        self.client.force_authenticate(user=self.customer)
+        unknown_url = reverse(
+            "company-appointment-list-create",
+            kwargs={"company_slug": "empresa-inexistente"},
+        )
+        inactive_company = self.fake.company(is_active=False)
+        inactive_url = reverse(
+            "company-appointment-list-create",
+            kwargs={"company_slug": inactive_company.slug},
+        )
+
+        self.assertEqual(
+            self.client.get(unknown_url).status_code, status.HTTP_404_NOT_FOUND
+        )
+        self.assertEqual(
+            self.client.get(inactive_url).status_code, status.HTTP_404_NOT_FOUND
+        )
+
+    def test_create_appointment_returns_conflict_when_slot_is_occupied(self):
+        self.fake.appointment(
+            self.company,
+            self.other_customer,
+            self.barber,
+            self.service,
+            self.appointment_date,
+            start_time=time(9, 0),
+        )
+        self.client.force_authenticate(user=self.customer)
+
+        response = self.client.post(
+            self.appointments_url(),
+            {
+                "service_id": str(self.service.id),
+                "barber_id": str(self.barber.id),
+                "appointment_date": self.appointment_date.isoformat(),
+                "start_time": "09:00",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(response.data["error"]["code"], "conflict")
+
+    def test_reschedule_appointment_returns_conflict_when_slot_is_occupied(self):
+        appointment = self.fake.appointment(
+            self.company,
+            self.customer,
+            self.barber,
+            self.service,
+            self.appointment_date,
+            start_time=time(9, 0),
+        )
+        self.fake.appointment(
+            self.company,
+            self.other_customer,
+            self.barber,
+            self.service,
+            self.appointment_date,
+            start_time=time(10, 0),
+        )
+        self.client.force_authenticate(user=self.customer)
+
+        response = self.client.patch(
+            self.reschedule_url(appointment),
+            {
+                "appointment_date": self.appointment_date.isoformat(),
+                "start_time": "10:00",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(response.data["error"]["code"], "conflict")
+
+    def test_openapi_schema_separates_appointments_and_me_operations(self):
+        response = self.client.get(reverse("schema"), {"format": "json"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        paths = response.data["paths"]
+
+        appointments_path = paths["/api/v1/companies/{company_slug}/appointments/"]
+        get_op = appointments_path["get"]
+        self.assertNotIn("requestBody", get_op)
+        self.assertIn("200", get_op["responses"])
+        self.assertIn("401", get_op["responses"])
+        self.assertIn("404", get_op["responses"])
+        self.assertNotIn("201", get_op["responses"])
+        get_schema = get_op["responses"]["200"]["content"]["application/json"]["schema"]
+        self.assertEqual(get_schema["type"], "array")
+
+        post_op = appointments_path["post"]
+        self.assertIn("requestBody", post_op)
+        self.assertIn("201", post_op["responses"])
+        self.assertIn("400", post_op["responses"])
+        self.assertIn("401", post_op["responses"])
+        self.assertIn("404", post_op["responses"])
+        self.assertIn("409", post_op["responses"])
+        self.assertNotIn("200", post_op["responses"])
+        post_schema = post_op["responses"]["201"]["content"]["application/json"][
+            "schema"
+        ]
+        self.assertTrue(post_schema["$ref"].endswith("/Appointment"))
+
+        reschedule_op = paths[
+            "/api/v1/companies/{company_slug}/appointments/{appointment_id}/reschedule/"
+        ]["patch"]
+        self.assertIn("409", reschedule_op["responses"])
+
+        me_path = paths["/api/v1/accounts/me/"]
+        self.assertNotIn("requestBody", me_path["get"])
+        self.assertNotIn("400", me_path["get"]["responses"])
+        self.assertIn("200", me_path["get"]["responses"])
+        self.assertIn("requestBody", me_path["patch"])
+        self.assertIn("400", me_path["patch"]["responses"])

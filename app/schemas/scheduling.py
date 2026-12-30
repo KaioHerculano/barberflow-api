@@ -60,18 +60,38 @@ availability_schema = extend_schema(
     auth=[],
 )
 
-appointment_create_list_schema = extend_schema(
+appointment_list_schema = extend_schema(
     tags=["Agendamento"],
-    summary="Listar ou criar meus agendamentos",
-    description="Lista agendamentos do usuario autenticado ou cria um novo agendamento confirmado.",
+    summary="Listar meus agendamentos",
+    description=(
+        "Lista os agendamentos do usuario autenticado na barbearia informada."
+    ),
+    parameters=[company_slug_parameter],
+    responses={
+        200: AppointmentSerializer(many=True),
+        401: error_response("Usuario nao autenticado."),
+        404: error_response("Empresa nao encontrada."),
+    },
+)
+
+appointment_create_schema = extend_schema(
+    tags=["Agendamento"],
+    summary="Criar agendamento",
+    description=(
+        "Cria um novo agendamento com status pendente aplicando as regras de disponibilidade."
+    ),
     parameters=[company_slug_parameter],
     request=AppointmentCreateSerializer,
     responses={
-        200: AppointmentSerializer(many=True),
         201: AppointmentSerializer,
-        400: error_response("Dados invalidos ou conflito de horario."),
+        400: error_response(
+            "Dados invalidos ou horario fora das regras de agendamento."
+        ),
         401: error_response("Usuario nao autenticado."),
         404: error_response("Empresa, barbeiro ou servico nao encontrado."),
+        409: error_response(
+            "Conflito de horario: horario indisponivel para este barbeiro."
+        ),
     },
     examples=[
         OpenApiExample(
@@ -121,9 +141,12 @@ appointment_reschedule_schema = extend_schema(
     request=AppointmentRescheduleSerializer,
     responses={
         200: AppointmentSerializer,
-        400: error_response("Reagendamento invalido ou horario indisponivel."),
+        400: error_response("Reagendamento invalido para o status ou dados informados."),
         401: error_response("Usuario nao autenticado."),
         404: error_response("Agendamento nao encontrado."),
+        409: error_response(
+            "Conflito de horario: horario indisponivel para este barbeiro."
+        ),
     },
     examples=[
         OpenApiExample(
