@@ -1,14 +1,20 @@
+import json
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import Http404
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from rest_framework import status
 from rest_framework.exceptions import NotAuthenticated, PermissionDenied, ValidationError
 from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
 
-from app.exceptions import ConflictError, custom_exception_handler
+from app.exceptions import (
+    ConflictError,
+    api_handler404,
+    api_handler500,
+    custom_exception_handler,
+)
 
 
 class _DummyView(APIView):
@@ -122,3 +128,70 @@ class CustomExceptionHandlerTests(SimpleTestCase):
         )
         self.assertNotIn("sensitive", str(response.data))
         logger_exception_mock.assert_called_once()
+
+
+class ApiErrorHandlersTests(SimpleTestCase):
+    def setUp(self):
+        self.factory = APIRequestFactory()
+
+    def test_api_handler404_returns_json_for_api_paths(self):
+        request = self.factory.get("/api/v1/companies/barberflow/appointments/string/")
+        response = api_handler404(request, Http404("Not found"))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(response["Content-Type"], "application/json")
+        self.assertEqual(
+            json.loads(response.content),
+            {
+                "error": {
+                    "code": "not_found",
+                    "message": "Recurso nao encontrado.",
+                    "details": None,
+                }
+            },
+        )
+
+    def test_api_handler404_delegates_to_html_outside_api_paths(self):
+        request = self.factory.get("/pagina-inexistente/")
+        response = api_handler404(request, Http404("Not found"))
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(response["Content-Type"].startswith("text/html"))
+
+    def test_api_handler500_returns_json_for_api_paths(self):
+        request = self.factory.get("/api/v1/broken/")
+        response = api_handler500(request)
+
+        self.assertEqual(
+            response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+        self.assertEqual(response["Content-Type"], "application/json")
+        self.assertEqual(
+            json.loads(response.content),
+            {
+                "error": {
+                    "code": "internal_server_error",
+                    "message": "Ocorreu um erro interno inesperado.",
+                    "details": None,
+                }
+            },
+        )
+
+    def test_api_handler500_delegates_to_html_outside_api_paths(self):
+        request = self.factory.get("/admin/broken/")
+        response = api_handler500(request)
+
+        self.assertEqual(
+            response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+        self.assertTrue(response["Content-Type"].startswith("text/html"))
+
+    @override_settings(DEBUG=False)
+    def test_non_uuid_api_route_returns_json_404_when_debug_is_false(self):
+        response = self.client.get(
+            "/api/v1/companies/barberflow/appointments/nao-e-uuid/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(response["Content-Type"], "application/json")
+        self.assertEqual(response.json()["error"]["code"], "not_found")
