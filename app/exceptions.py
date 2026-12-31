@@ -1,7 +1,8 @@
 import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.http import Http404
+from django.http import Http404, JsonResponse
+from django.views.defaults import page_not_found, server_error
 from rest_framework import status
 from rest_framework.exceptions import (
     APIException,
@@ -108,3 +109,33 @@ def custom_exception_handler(exc, context):
         }
     }
     return response
+
+
+def api_handler404(request, exception):
+    if request.path.startswith("/api/"):
+        return JsonResponse(
+            {
+                "error": {
+                    "code": "not_found",
+                    "message": "Recurso nao encontrado.",
+                    "details": None,
+                }
+            },
+            status=status.HTTP_404_NOT_FOUND,
+        )
+    return page_not_found(request, exception)
+
+
+def api_handler500(request):
+    if request.path.startswith("/api/"):
+        return JsonResponse(
+            {
+                "error": {
+                    "code": "internal_server_error",
+                    "message": "Ocorreu um erro interno inesperado.",
+                    "details": None,
+                }
+            },
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+    return server_error(request)

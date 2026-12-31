@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, extend_schema
 
 from app.schemas.errors import error_response
@@ -19,7 +21,7 @@ payment_id_parameter = OpenApiParameter(
     name="payment_id",
     description="Identificador do pagamento.",
     required=True,
-    type=str,
+    type=UUID,
     location=OpenApiParameter.PATH,
 )
 

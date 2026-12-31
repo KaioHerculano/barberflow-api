@@ -79,6 +79,7 @@ class AccountAPITests(APITestCase):
         response = self.client.post(url, payload, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["error"]["code"], "validation_error")
 
     def test_user_me_requires_authentication(self):
         response = self.client.get(reverse("user_me"))
@@ -110,6 +111,19 @@ class AccountAPITests(APITestCase):
         self.assertEqual(user.full_name, "Nome Atualizado")
         self.assertEqual(user.phone, "65988888888")
 
+    def test_user_me_rejects_invalid_payload_with_standard_error(self):
+        user = self.fake.user()
+        self.client.force_authenticate(user=user)
+
+        response = self.client.patch(
+            reverse("user_me"),
+            {"full_name": ""},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["error"]["code"], "validation_error")
+
     def test_password_reset_request_accepts_valid_email(self):
         user = self.fake.user()
 
@@ -130,6 +144,7 @@ class AccountAPITests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["error"]["code"], "validation_error")
 
     def test_password_reset_confirm_updates_password(self):
         user = self.fake.user()
@@ -167,6 +182,7 @@ class AccountAPITests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["error"]["code"], "validation_error")
 
     def test_password_reset_confirm_rejects_password_mismatch(self):
         response = self.client.post(
@@ -181,6 +197,7 @@ class AccountAPITests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["error"]["code"], "validation_error")
 
     def test_login_returns_jwt_tokens_for_valid_credentials(self):
         user = self.fake.user()

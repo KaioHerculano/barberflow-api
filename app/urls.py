@@ -30,3 +30,6 @@ urlpatterns = [
         name="redoc",
     ),
 ]
+
+handler404 = "app.exceptions.api_handler404"
+handler500 = "app.exceptions.api_handler500"

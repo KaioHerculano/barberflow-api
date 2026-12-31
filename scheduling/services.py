@@ -128,15 +128,29 @@ def reschedule_appointment(appointment, data):
         raise ValidationError(
             {"status": "Agendamento expirado não pode ser reagendado."}
         )
+    if (
+        data["appointment_date"] == appointment.appointment_date
+        and data["start_time"] == appointment.start_time
+    ):
+        logger.warning(
+            "Appointment reschedule rejected for identical slot: appointment_id=%s date=%s start_time=%s",
+            appointment.id,
+            appointment.appointment_date,
+            appointment.start_time,
+        )
+        raise ValidationError(
+            {
+                "start_time": (
+                    "O agendamento já está marcado para esta data e horário."
+                )
+            }
+        )
 
     with transaction.atomic():
         barber = CompanyEmployee.objects.select_for_update().get(
             id=appointment.barber_id
         )
         Appointment.objects.select_for_update().filter(id=appointment.id).exists()
-        original_status = appointment.status
-        appointment.status = Appointment.Status.CANCELLED
-        appointment.save(update_fields=["status", "updated_at"])
         try:
             end_time = validate_available_slot(
                 appointment.company,
@@ -144,10 +158,9 @@ def reschedule_appointment(appointment, data):
                 appointment.service,
                 data["appointment_date"],
                 data["start_time"],
+                exclude_appointment_id=appointment.id,
             )
         except Exception:
-            appointment.status = original_status
-            appointment.save(update_fields=["status", "updated_at"])
             logger.warning(
                 "Appointment reschedule failed: appointment_id=%s company_slug=%s date=%s start_time=%s",
                 appointment.id,
@@ -160,13 +173,11 @@ def reschedule_appointment(appointment, data):
         appointment.appointment_date = data["appointment_date"]
         appointment.start_time = data["start_time"]
         appointment.end_time = end_time
-        appointment.status = original_status
         appointment.save(
             update_fields=[
                 "appointment_date",
                 "start_time",
                 "end_time",
-                "status",
                 "updated_at",
             ]
         )
