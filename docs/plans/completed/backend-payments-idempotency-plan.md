@@ -1,7 +1,7 @@
 # Plano Técnico — Correção de Idempotência, Concorrência e Transações em Pagamentos (`fenix-barbershop-api`)
 
-> [!IMPORTANT]
-> **Escopo deste documento:** este plano é exclusivamente técnico/documental para execução futura no repositório `fenix-barbershop-api`. Nenhuma alteração foi feita no backend nesta etapa.
+> [!NOTE]
+> **Status:** Concluido na `main` via PR #27 (`docs/backend-payments-idempotency-plan`) e PR #28 (`fix/payments-idempotency-concurrency`).
 
 ---
 
