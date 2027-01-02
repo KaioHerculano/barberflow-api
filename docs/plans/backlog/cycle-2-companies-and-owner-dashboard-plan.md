@@ -18,11 +18,32 @@ Evoluir a `barberflow-api` em PRs pequenos e incrementais para desbloquear no fr
 
 ## 2. Arquitetura e Decisoes Alinhadas (`codebase-design` + TDD)
 
-1. **Novos campos opcionais em `Company` (`company/models.py`):**
-   - Todos opcionais (`blank=True, default=""`, ou `null=True, blank=True` em `latitude`/`longitude`) para nao quebrar cadastros existentes nem o onboarding rapido de `POST /api/v1/accounts/register/owner/`.
-   - Manter `phone` legado intacto no banco (sem expor na vitrine publica) e migrar `address` para nao-nulo (`default=""`).
-   - Campos adicionados: `description`, `whatsapp` (`max_length=20`), `zip_code` (`max_length=9`), `neighborhood` (`max_length=120`), `city` (`max_length=120`, `db_index=True`), `state` (`max_length=2`, `choices=BrazilianState.choices` com as 27 UFs sem tabela auxiliar), `google_place_id` (`max_length=255`), `google_maps_url` (`URLField(max_length=500)`), `latitude` e `longitude` (`DecimalField(max_digits=9, decimal_places=6)`), alem de indice composto `(state, city)`.
-   - Google Places API sera usada apenas no fluxo de cadastro/edicao pelo dono para persistir esses campos no PostgreSQL; toda leitura publica le exclusivamente do PostgreSQL (0 chamadas externas por visualizacao).
+1. **Model `Company` (`company/models.py`):**
+   - Todos os novos campos opcionais (`blank=True, default=""`, ou `null=True, blank=True` em `latitude`/`longitude`) para nao quebrar cadastros existentes nem o onboarding rapido de `POST /api/v1/accounts/register/owner/`.
+   - **Remover `Company.phone`:** o campo `phone` de `Company` nao e utilizado em nenhuma rota/fluxo e sera substituido por `whatsapp` (o telefone pessoal do cliente/usuario em `User.phone` permanece intacto). Migrar `address` para nao-nulo (`default=""`).
+   - Google Places API sera usada apenas no fluxo de cadastro/edicao pelo dono para persistir os campos de endereco/localizacao no PostgreSQL; toda leitura publica le exclusivamente do PostgreSQL (0 chamadas externas por visualizacao).
+
+   **Preview da tabela `Company` apos o PR 1:**
+
+   | Campo | Tipo Django | Regras / Default / Indice | Uso |
+   | :--- | :--- | :--- | :--- |
+   | `id` | `UUIDField` | PK (`default=uuid.uuid4`, `editable=False`) | Identificador unico |
+   | `name` | `CharField(255)` | Obrigatorio | Nome oficial da barbearia |
+   | `slug` | `SlugField(100)` | `unique=True` | Slug publico na URL |
+   | `description` | `TextField` | `blank=True, default=""` | Bio curta da barbearia |
+   | `whatsapp` | `CharField(20)` | `blank=True, default=""`, normalizado (`55` + 10–11 digitos) | Contato comercial (`wa.me`) |
+   | `zip_code` | `CharField(9)` | `blank=True, default=""`, formato `XXXXX-XXX` | CEP |
+   | `address` | `CharField(255)` | `blank=True, default=""` | Logradouro/numero |
+   | `neighborhood` | `CharField(120)` | `blank=True, default=""` | Bairro (incluido em `?search=`) |
+   | `city` | `CharField(120)` | `blank=True, default=""`, `db_index=True` | Cidade (filtro `?city=`) |
+   | `state` | `CharField(2)` | `choices=BrazilianState.choices` (27 UFs), `blank=True, default=""`, indice `(state, city)` | UF (filtro `?state=`) |
+   | `google_place_id` | `CharField(255)` | `blank=True, default=""` | ID do lugar no Google Places |
+   | `google_maps_url` | `URLField(500)` | `blank=True, default=""`, HTTPS + whitelist Google Maps | Link direto para o mapa |
+   | `latitude` | `DecimalField(9, 6)` | `null=True, blank=True` (par obrigatorio com `longitude`, `-90..90`) | Coordenada geografica |
+   | `longitude` | `DecimalField(9, 6)` | `null=True, blank=True` (par obrigatorio com `latitude`, `-180..180`) | Coordenada geografica |
+   | `is_active` | `BooleanField` | `default=True` | Visibilidade publica e operacao |
+   | `created_at` | `DateTimeField` | `auto_now_add=True` | Auditoria |
+   | `updated_at` | `DateTimeField` | `auto_now=True` | Auditoria |
 2. **Modulo profundo de validacao (`company/validators.py`):**
    - Centralizar em um unico modulo (chamado pelo serializer e por `Company.clean()`):
      - `normalize_whatsapp`: remove mascara, prefixa `55` quando vier com 10–11 digitos e rejeita comprimentos invalidos.
@@ -35,7 +56,7 @@ Evoluir a `barberflow-api` em PRs pequenos e incrementais para desbloquear no fr
 4. **Paginacao isolada (`CompanyPagination`):**
    - Aplicar `PageNumberPagination` (`{count, next, previous, results}`, `page_size=12`, `?page_size=` ate `50`, ordenacao por `name`) **exclusivamente** em `GET /api/v1/companies/`, preservando o contrato de array direto das demais rotas.
 5. **Vitrine vs edicao do owner:**
-   - Vitrine (`GET /api/v1/companies/` e `GET /api/v1/companies/{company_slug}/`) inclui `zip_code` e nunca expoe `phone` legado nem dados privados do owner; `google_place_id` e exposto no detalhe `GET /companies/{company_slug}/` e no retorno do `PATCH`.
+   - Vitrine (`GET /api/v1/companies/` e `GET /api/v1/companies/{company_slug}/`) inclui `zip_code` e nunca expoe dados privados do owner; `google_place_id` e exposto no detalhe `GET /companies/{company_slug}/` e no retorno do `PATCH`.
 6. **Memberships em `/api/v1/accounts/me/`:**
    - `GET` e `PATCH /api/v1/accounts/me/` retornam `memberships: []` apenas com vinculos ativos (`is_active=True`) em empresas ativas (`company__is_active=True`), ordenados por `company__name`.
 
