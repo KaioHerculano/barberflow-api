@@ -23,7 +23,32 @@ Evoluir a `barberflow-api` em PRs pequenos e incrementais para desbloquear no fr
    - **Remover `Company.phone`:** o campo `phone` de `Company` nao e utilizado em nenhuma rota/fluxo e sera substituido por `whatsapp` (o telefone pessoal do cliente/usuario em `User.phone` permanece intacto). Migrar `address` para nao-nulo (`default=""`).
    - Google Places API sera usada apenas no fluxo de cadastro/edicao pelo dono para persistir os campos de endereco/localizacao no PostgreSQL; toda leitura publica le exclusivamente do PostgreSQL (0 chamadas externas por visualizacao).
 
-   **Preview da tabela `Company` apos o PR 1:**
+   **Preview da tabela `company_company` apos o PR 1:**
+
+   ```mermaid
+   erDiagram
+       COMPANY {
+           uuid id PK
+           varchar name
+           varchar slug UK
+           text description
+           varchar whatsapp
+           varchar zip_code
+           varchar address
+           varchar neighborhood
+           varchar city
+           varchar state
+           varchar google_place_id
+           varchar google_maps_url
+           decimal latitude
+           decimal longitude
+           boolean is_active
+           timestamp created_at
+           timestamp updated_at
+       }
+   ```
+
+   **Detalhamento das colunas:**
 
    | Campo | Tipo Django | Regras / Default / Indice | Uso |
    | :--- | :--- | :--- | :--- |
